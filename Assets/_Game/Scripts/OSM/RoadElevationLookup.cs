@@ -17,12 +17,21 @@ public static class RoadElevationLookup
 
     static readonly Dictionary<(long, long), float> _elevationByNode = new();
     static bool _loaded;
+    static string _loadedCityCode;
 
     /// <summary>Loads the baked city bundle for <paramref name="city"/> once.</summary>
     public static void LoadBundle(CityDefinition city)
     {
+        // Reset when the city changes so stale elevations from a previous city
+        // are never applied to roads in the new city.
+        string code = city != null ? city.cityCode : null;
+        if (_loaded && string.Equals(_loadedCityCode, code, System.StringComparison.Ordinal))
+            return;
+
         _elevationByNode.Clear();
-        _loaded = true;
+        _loaded = false;
+        _loadedCityCode = code;
+
         if (city == null) return;
 
         string path = RuntimeCityContentStore.ResolveReadPath(city, BundleFileName);
@@ -46,6 +55,7 @@ public static class RoadElevationLookup
             _elevationByNode[key] = node.elevation;
         }
 
+        _loaded = true;
         Debug.Log($"[RoadElevationLookup] Loaded {_elevationByNode.Count} baked node elevations for {city.cityCode}.");
     }
 

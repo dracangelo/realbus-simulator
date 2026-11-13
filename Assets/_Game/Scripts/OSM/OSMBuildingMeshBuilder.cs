@@ -198,10 +198,31 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
 
     IEnumerator WaitForDataThenBuild()
     {
+        // Hard timeout so a missing buildings file never blocks the scene.
+        float deadline = Time.time + 15f;
         while (OSMBuildingLoader.Instance == null || !OSMBuildingLoader.Instance.loadCompleted || GPSManager.Instance == null)
+        {
+            if (Time.time > deadline)
+            {
+                Debug.LogWarning("[OSMBuildingMeshBuilder] Timed out waiting for building data — proceeding with empty building set.");
+                break;
+            }
             yield return new WaitForSeconds(0.5f);
-        while (OSMRoadMeshBuilder.Instance != null && !OSMRoadMeshBuilder.Instance.roadsBuilt)
-            yield return null;
+        }
+        // roadsBuilt is now always set by OSMRoadMeshBuilder (timeout-safe),
+        // but guard against a missing instance anyway.
+        if (OSMRoadMeshBuilder.Instance != null)
+        {
+            while (!OSMRoadMeshBuilder.Instance.roadsBuilt)
+            {
+                if (Time.time > deadline)
+                {
+                    Debug.LogWarning("[OSMBuildingMeshBuilder] Timed out waiting for roads — proceeding anyway.");
+                    break;
+                }
+                yield return null;
+            }
+        }
 
         Debug.Log(
             $"Buildings: Building meshes... " +
@@ -211,6 +232,16 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
 
     IEnumerator BuildBuildingsAsync(OSMData data)
     {
+        // Defensive: never build with null or empty data — a missing buildings
+        // file must not prevent the scene from loading.
+        if (data == null || data.ways == null)
+        {
+            Debug.LogWarning("[OSMBuildingMeshBuilder] No building data available — skipping building build.");
+            buildingsBuilt = true;
+            InitialRingReady = true;
+            yield break;
+        }
+
         if (buildingsParent != null)
             Destroy(buildingsParent);
 

@@ -165,24 +165,64 @@ public class OSMRoadMeshBuilder : MonoBehaviour
 
     IEnumerator WaitForOSMThenBuild()
     {
+        // Wait for OSM data with a hard timeout so a missing roads file never
+        // blocks the scene forever. After the timeout we proceed with an empty
+        // road set so dependent systems (population, infill, mission) can start.
+        float deadline = Time.time + 15f;
         while (OSMLoader.Instance == null || !OSMLoader.Instance.dataLoaded || GPSManager.Instance == null)
+        {
+            if (Time.time > deadline)
+            {
+                Debug.LogWarning("[OSMRoadMeshBuilder] Timed out waiting for OSM data — proceeding with empty road set.");
+                break;
+            }
             yield return new WaitForSeconds(0.5f);
+        }
 
         // Section 3.3: baked elevations from the city bundle (grade bake ran at
         // import time). Runtime never calls a DEM service; missing bundle =
-        // flat road offset.
-        var city = CityManager.Instance != null ? CityManager.Instance.activeCity : null;
-        RoadElevationLookup.LoadBundle(city);
+        // flat road offset. Wrap in try/catch so a bad bundle never prevents
+        // roads from being built.
+        try
+        {
+            var city = CityManager.Instance != null ? CityManager.Instance.activeCity : null;
+            RoadElevationLookup.LoadBundle(city);
+        }
+        catch (Exception exception)
+        {
+            Debug.LogWarning($"[OSMRoadMeshBuilder] Elevation bundle load failed, using flat offset: {exception.Message}");
+        }
 
         Debug.Log("OSM: Building road meshes...");
-        EnsureRoadVisualPrefabLoaded();
-        BuildRoads(OSMLoader.Instance.osmData);
+        try
+        {
+            EnsureRoadVisualPrefabLoaded();
+            BuildRoads(OSMLoader.Instance?.osmData);
+        }
+        catch (Exception exception)
+        {
+            Debug.LogError($"[OSMRoadMeshBuilder] Road build failed: {exception.Message}\n{exception.StackTrace}");
+        }
+
+        // Always mark roads as built so dependent systems (population, infill,
+        // mission) are not blocked even when road data is absent or build failed.
+        roadsBuilt = true;
     }
 
     Coroutine streamRoadsRoutine;
 
     void BuildRoads(OSMData data)
     {
+        // Defensive: never build with null or empty data — a missing roads file
+        // must not prevent the bus from spawning or the scene from loading.
+        if (data == null || data.ways == null || data.ways.Count == 0)
+        {
+            Debug.LogWarning("[OSMRoadMeshBuilder] No road data available — creating fallback ground.");
+            CreateFallbackGround();
+            roadsBuilt = true;
+            return;
+        }
+
         // Scenes without SceneBootstrap still need the same envelope. The policy
         // only ever widens, so a second call after bootstrap is harmless.
         RoadWidthPolicy.ConfigureFromTrafficCatalog();
@@ -236,8 +276,15 @@ public class OSMRoadMeshBuilder : MonoBehaviour
         // 1. Build immediate roads around bus spawn instantly (Frame 1)
         for (int i = 0; i < immediateRoads.Count; i++)
         {
-            if (BuildSingleRoadWay(immediateRoads[i], data, colliderMaterial))
-                roadCount++;
+            try
+            {
+                if (BuildSingleRoadWay(immediateRoads[i], data, colliderMaterial))
+                    roadCount++;
+            }
+            catch (Exception exception)
+            {
+                Debug.LogWarning($"[OSMRoadMeshBuilder] Failed to build immediate road {immediateRoads[i]?.id}: {exception.Message}");
+            }
         }
 
         // UNBLOCK THE BUS, CAMERA, AND DEPENDENT SYSTEMS IMMEDIATELY!
@@ -257,8 +304,15 @@ public class OSMRoadMeshBuilder : MonoBehaviour
             float frameStart = Time.realtimeSinceStartup;
             while (index < deferredRoads.Count && (Time.realtimeSinceStartup - frameStart) * 1000f < 4f)
             {
-                if (BuildSingleRoadWay(deferredRoads[index], data, colliderMaterial))
-                    count++;
+                try
+                {
+                    if (BuildSingleRoadWay(deferredRoads[index], data, colliderMaterial))
+                        count++;
+                }
+                catch (Exception exception)
+                {
+                    Debug.LogWarning($"[OSMRoadMeshBuilder] Failed to build deferred road {deferredRoads[index]?.id}: {exception.Message}");
+                }
                 index++;
             }
             yield return null;
@@ -277,8 +331,16 @@ public class OSMRoadMeshBuilder : MonoBehaviour
             if (!data.nodeMap.TryGetValue(nodeRef, out var node)) continue;
             Vector3 worldPos = GPSManager.Instance.GpsToWorld(node.lat, node.lon);
             // Section 3.3: ribbon follows the baked grade profile where available.
-            float? bakedElevation = RoadElevationLookup.GetElevation(node.lat, node.lon);
+            float? bakedElevation = null;
+            try { bakedElevation = RoadElevationLookup.GetElevation(node.lat, node.lon); }
+            catch (Exception exception)
+            {
+                Debug.LogWarning($"[OSMRoadMeshBuilder] Elevation lookup failed for node {nodeRef}: {exception.Message}");
+            }
             worldPos.y = bakedElevation ?? roadYOffset;
+            // Clamp so baked DEM data can never push the road below the tile
+            // surface, which would cause Z-fighting flicker with the ground.
+            worldPos.y = Mathf.Max(worldPos.y, roadYOffset - 0.5f);
             points.Add(worldPos);
             sourceNodeIds.Add(nodeRef);
         }
@@ -1466,5 +1528,26 @@ public class OSMRoadMeshBuilder : MonoBehaviour
         runtimeAsphaltTexture.SetPixels32(pixels);
         runtimeAsphaltTexture.Apply(true, true);
         return runtimeAsphaltTexture;
+    }
+
+    /// <summary>
+    /// Creates a flat fallback ground plane when no road data is available.
+    /// Prevents the bus and traffic from falling through the world when the
+    /// city roads file is missing or corrupt.
+    /// </summary>
+    void CreateFallbackGround()
+    {
+        var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
+        ground.name = "FallbackGround";
+        ground.transform.SetParent(transform, false);
+        ground.transform.position = Vector3.zero;
+        ground.transform.localScale = new Vector3(20f, 1f, 20f);
+        var collider = ground.GetComponent<Collider>();
+        if (collider != null && roadPhysicMaterial != null)
+            collider.material = roadPhysicMaterial;
+        var renderer = ground.GetComponent<MeshRenderer>();
+        if (renderer != null && roadMaterial != null)
+            renderer.sharedMaterial = roadMaterial;
+        Debug.Log("[OSMRoadMeshBuilder] Fallback ground created at (0, 0, 0).");
     }
 }
