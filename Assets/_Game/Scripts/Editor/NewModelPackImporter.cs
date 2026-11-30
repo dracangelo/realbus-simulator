@@ -374,6 +374,12 @@ public static class NewModelPackImporter
             {
                 SceneryLodBuilder.Attach(root, bounds, SceneryLodPolicy.PropLod1ScreenHeight,
                     SceneryLodPolicy.PropLod2ScreenHeight, new Color(.25f, .26f, .27f), castShadows: false);
+                // The proxy material above is a DontSave runtime object and cannot
+                // be serialised into the prefab. Bind the saved housing material so
+                // the LOD levels remain visible instead of reference-null.
+                var proxyMaterial = AssetDatabase.LoadAssetAtPath<Material>(
+                    $"{TrafficLightMaterialOutput}/TrafficLightModel_0.mat");
+                SceneryLodBuilder.AssignProxyMaterials(root, proxyMaterial);
             }
             var prefab = PrefabUtility.SaveAsPrefabAsset(root, TrafficLightPrefab);
             if (prefab != null)
@@ -584,6 +590,7 @@ public static class NewModelPackImporter
                 tweak?.Invoke(copy);
 
                 string path = $"{materialFolder}/{stem}_{index++}.mat";
+                copy.name = Path.GetFileNameWithoutExtension(path);
                 if (AssetDatabase.LoadAssetAtPath<Material>(path) != null)
                     AssetDatabase.DeleteAsset(path);
                 AssetDatabase.CreateAsset(copy, path);

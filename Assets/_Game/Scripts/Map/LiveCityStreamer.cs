@@ -34,8 +34,8 @@ public class LiveCityStreamer : MonoBehaviour
     [Min(1)] public int instancesPerFrame = 16;
     [Tooltip("Chance a kerb sample plants the first row of greenery behind it, so streets have depth instead of a single line of trees.")]
     [Range(0f, 1f)] public float secondRowChance = 0.95f;
-    [Tooltip("Share of kerb samples that become a street light, in percent.")]
-    [Range(0, 20)] public int streetLightPercent = 2;
+    [Tooltip("Share of kerb samples that become a street light, in percent. StreetLightManager handles aligned 40m street lighting.")]
+    [Range(0, 20)] public int streetLightPercent = 0;
     [Tooltip("Share of kerb samples that become a road sign, in percent. Keep it low: signs should mark real road features, not fill every kerb.")]
     [Range(0, 20)] public int roadSignPercent = 1;
     [Tooltip("Extra distance behind the kerb row for the first planting row, in metres.")]
@@ -289,7 +289,8 @@ public class LiveCityStreamer : MonoBehaviour
         {
             if (viewer == null || FlatDistanceSquared(viewer.position, player) > 30f * 30f) yield break;
             if (active.Count >= Mathf.Max(0, maxProps)) break;
-            if (++examined % 4 == 0) yield return null; // Bound rejection/clearance work as well as instantiation.
+            int batch = InitialPassComplete ? 24 : 64;
+            if (++examined % batch == 0) yield return null; // Bound rejection/clearance work briskly at startup, smoothly during drive.
             var entry = SelectEntry(candidate.seed);
             if (entry == null || entry.prefab == null || triangles + entry.triangles > triangleBudget) continue;
             bool walking = entry.kind == LiveCityCatalog.Kind.Pedestrian;

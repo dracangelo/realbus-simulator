@@ -78,6 +78,7 @@
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/MapboxTokenRequestTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/CrowdPerformanceTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/NewModelPackGameplayTests.cs" />
+    <Compile Include="Assets/_Game/Scripts/Tests/Editor/MedianBarrierTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/RealismSystemsTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/Phase3MapTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/RouteNamingTests.cs" />

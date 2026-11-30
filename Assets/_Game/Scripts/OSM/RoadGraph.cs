@@ -280,6 +280,53 @@ public class RoadGraph
         return graph;
     }
 
+    /// <summary>
+    /// Builds a RoadGraph directly from runtime OSMData (parsed from roads.osm or roads.json).
+    /// Used by AIRoadGraph and city bootstrap to guarantee road network availability in any city.
+    /// </summary>
+    public static RoadGraph BuildFromOSMData(OSMData osmData, CoordinateConverter converter)
+    {
+        var graph = new RoadGraph();
+        if (osmData == null || osmData.ways == null || osmData.nodeMap == null) return graph;
+
+        foreach (var way in osmData.ways)
+        {
+            if (way == null || !way.IsRoad() || way.nodeRefs == null || way.nodeRefs.Count < 2) continue;
+
+            var roadType = ParseRoadType(way.tags);
+            float speed = ParseSpeedLimit(way.tags, roadType);
+            bool oneWay = IsOneWay(way.tags, roadType);
+            int totalLanes = ParseLaneCount(way.tags, roadType, oneWay);
+            float laneWidth = ParseLaneWidth(way.tags, totalLanes, roadType);
+            int forwardLanes = ParseForwardLaneCount(way.tags, totalLanes, oneWay);
+            int backwardLanes = oneWay ? totalLanes : Mathf.Max(1, totalLanes - forwardLanes);
+            bool sharedLane = !oneWay && totalLanes <= 1;
+
+            int prev = -1;
+            for (int pointIndex = 0; pointIndex < way.nodeRefs.Count; pointIndex++)
+            {
+                long nodeId = way.nodeRefs[pointIndex];
+                if (!osmData.nodeMap.TryGetValue(nodeId, out var node)) continue;
+
+                int n = graph.GetOrCreateNode(node.lat, node.lon, converter, nodeId);
+                if (prev >= 0 && n != prev)
+                {
+                    bool isBridge = way.tags != null && way.tags.TryGetValue("bridge", out var bridge) && bridge == "yes";
+                    bool isTunnel = way.tags != null && way.tags.TryGetValue("tunnel", out var tunnel) && tunnel == "yes";
+                    bool reverse = way.tags != null && way.tags.TryGetValue("oneway", out var direction) && direction == "-1";
+
+                    graph.AddEdge(reverse ? n : prev, reverse ? prev : n, speed, roadType,
+                        oneWay ? totalLanes : forwardLanes, laneWidth, oneWay, sharedLane, isBridge, isTunnel);
+                    if (!oneWay)
+                        graph.AddEdge(n, prev, speed, roadType, backwardLanes, laneWidth, false, sharedLane, isBridge, isTunnel);
+                }
+                prev = n;
+            }
+        }
+
+        return graph;
+    }
+
     // ── Private: node management ───────────────────────────────────────
 
     int GetOrCreateNode(double lat, double lon, CoordinateConverter converter, long osmId = 0)

@@ -857,4 +857,116 @@ public class AIRoadGraph : MonoBehaviour
     {
         return blockedNodes != null && blockedNodes.Contains(nodeIndex);
     }
+
+    /// <summary>
+    /// Rebuilds an AIRoadGraph target component from a RoadGraph source, populating
+    /// nodes with the correct 3D road surface elevation from RoadElevationLookup.
+    /// </summary>
+    public static void RebuildFromRoadGraph(AIRoadGraph target, RoadGraph source)
+    {
+        if (target == null || source == null || source.nodes == null)
+            return;
+
+        for (int i = target.transform.childCount - 1; i >= 0; i--)
+        {
+#if UNITY_EDITOR
+            if (!Application.isPlaying)
+                Object.DestroyImmediate(target.transform.GetChild(i).gameObject);
+            else
+                Object.Destroy(target.transform.GetChild(i).gameObject);
+#else
+            Object.Destroy(target.transform.GetChild(i).gameObject);
+#endif
+        }
+
+        float roadY = OSMRoadMeshBuilder.Instance != null ? OSMRoadMeshBuilder.Instance.roadYOffset : 0.25f;
+
+        var nodes = new RoadNode[source.nodes.Count];
+        for (int i = 0; i < source.nodes.Count; i++)
+        {
+            var sourceNode = source.nodes[i];
+            var pointGo = new GameObject($"Node_{i:0000}");
+            pointGo.transform.SetParent(target.transform, false);
+
+            float? bakedElevation = null;
+            try { bakedElevation = RoadElevationLookup.GetElevation(sourceNode.lat, sourceNode.lon); }
+            catch { }
+
+            float elevation = bakedElevation ?? roadY;
+            elevation = Mathf.Max(elevation, roadY - 0.5f);
+            pointGo.transform.position = new Vector3(sourceNode.world.x, elevation, sourceNode.world.z);
+
+            float speedLimit = 30f;
+            if (sourceNode.edges != null)
+            {
+                for (int edgeIndex = 0; edgeIndex < sourceNode.edges.Count; edgeIndex++)
+                    speedLimit = Mathf.Max(speedLimit, sourceNode.edges[edgeIndex].speedLimitKmh);
+            }
+
+            int edgeCount = sourceNode.edges != null ? sourceNode.edges.Count : 0;
+            int[] nextNodeIndices = new int[edgeCount];
+            int[] laneCounts = new int[edgeCount];
+            float[] laneWidths = new float[edgeCount];
+            bool[] oneWays = new bool[edgeCount];
+            bool[] sharedLanes = new bool[edgeCount];
+            float[] speedLimits = new float[edgeCount];
+
+            if (sourceNode.edges != null)
+            {
+                for (int edgeIndex = 0; edgeIndex < edgeCount; edgeIndex++)
+                {
+                    var edge = sourceNode.edges[edgeIndex];
+                    nextNodeIndices[edgeIndex] = edge.to;
+                    laneCounts[edgeIndex] = Mathf.Max(1, edge.laneCount);
+                    laneWidths[edgeIndex] = Mathf.Max(MinLaneWidth, edge.laneWidth);
+                    oneWays[edgeIndex] = edge.oneWay;
+                    sharedLanes[edgeIndex] = edge.sharedLane;
+                    speedLimits[edgeIndex] = Mathf.Max(10f, edge.speedLimitKmh);
+                }
+            }
+
+            nodes[i] = new RoadNode
+            {
+                id = $"N{i:0000}",
+                point = pointGo.transform,
+                laneCount = laneCounts.Length > 0 ? laneCounts[0] : 1,
+                laneWidth = laneWidths.Length > 0 ? laneWidths[0] : MinLaneWidth,
+                speedLimitKmh = speedLimit,
+                trafficLight = null,
+                nextNodeIndices = nextNodeIndices,
+                outgoingLaneCounts = laneCounts,
+                outgoingLaneWidths = laneWidths,
+                outgoingOneWays = oneWays,
+                outgoingSharedLanes = sharedLanes,
+                outgoingSpeedLimits = speedLimits
+            };
+        }
+
+        target.nodes = nodes;
+        target.SyncDrivingSide();
+    }
+
+    /// <summary>
+    /// Builds or rebuilds an AIRoadGraph directly from runtime OSMData.
+    /// Guarantees that any city with loaded OSM data has a 100% matched traffic graph.
+    /// </summary>
+    public static AIRoadGraph BuildFromOSMData(OSMData osmData, Transform parent = null)
+    {
+        if (osmData == null || osmData.ways == null || osmData.nodeMap == null) return null;
+
+        var converter = CoordinateConverter.Instance ?? Object.FindAnyObjectByType<CoordinateConverter>();
+        var roadGraph = RoadGraph.BuildFromOSMData(osmData, converter);
+        if (roadGraph == null || roadGraph.nodes.Count == 0) return null;
+
+        var airGraph = FindCityGraph();
+        if (airGraph == null)
+        {
+            var go = new GameObject("AIRoadGraph");
+            if (parent != null) go.transform.SetParent(parent, false);
+            airGraph = go.AddComponent<AIRoadGraph>();
+        }
+
+        RebuildFromRoadGraph(airGraph, roadGraph);
+        return airGraph;
+    }
 }

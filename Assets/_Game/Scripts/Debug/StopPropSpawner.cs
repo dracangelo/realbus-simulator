@@ -160,7 +160,19 @@ public class StopPropSpawner : MonoBehaviour
         var roads = OSMRoadMeshBuilder.Instance?.SurfaceIndex;
         if (roads == null)
         {
-            Debug.LogWarning("[StopPropSpawner] Road placement data is not ready. Waiting prevents props being placed in traffic lanes.");
+            float waitRoadsStart = Time.realtimeSinceStartup;
+            while (OSMRoadMeshBuilder.Instance != null && OSMRoadMeshBuilder.Instance.SurfaceIndex == null && (Time.realtimeSinceStartup - waitRoadsStart < 3f))
+            {
+                yield return null;
+            }
+            roads = OSMRoadMeshBuilder.Instance?.SurfaceIndex;
+        }
+
+        if (roads == null)
+        {
+            Debug.LogWarning("[StopPropSpawner] Road placement data is not ready. Marking stop spawn complete.");
+            NearFieldComplete = true;
+            SpawnComplete = true;
             spawnRunning = false;
             yield break;
         }

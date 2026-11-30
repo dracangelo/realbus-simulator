@@ -69,6 +69,16 @@ public class VisualQualityController : MonoBehaviour
         // kerb and window edge stair-stepped while the rest of the tier looked fine.
         if (!Application.isMobilePlatform && QualitySettings.antiAliasing < 4)
             QualitySettings.antiAliasing = 4;
+
+        // Enhance Level of Detail distances: prevent premature box-proxy pop-in and keep high-poly meshes sharp.
+        float targetLodBias = Application.isMobilePlatform
+            ? (tier >= 3 ? 1.5f : 1.25f)
+            : (tier >= 3 ? 2.0f : 1.6f);
+        if (QualitySettings.lodBias < targetLodBias)
+            QualitySettings.lodBias = targetLodBias;
+
+        if (QualitySettings.maximumLODLevel != 0)
+            QualitySettings.maximumLODLevel = 0;
     }
 
     void ConfigureGlass(BusController bus)

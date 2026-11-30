@@ -202,16 +202,28 @@ public class OSMWay
 
     public bool ShouldGenerateMedianBarrier()
     {
-        if (!IsOneWay())
+        if (!IsRoad())
             return false;
 
-        int lanes = GetLaneCount();
         string highway = GetRoadType();
-        return lanes >= 2 && (
+        bool arterial =
             highway == "motorway" ||
             highway == "motorway_link" ||
             highway == "trunk" ||
-            highway == "primary");
+            highway == "primary";
+        if (!arterial)
+            return false;
+
+        int lanes = GetLaneCount();
+        if (IsOneWay())
+            return lanes >= 2;
+
+        // A two-way way is one ribbon carrying both flows, so a central barrier
+        // can only stand where both directions still have room beside it. Two
+        // lanes per direction is the narrowest divided street that reads right;
+        // a two-lane street would have the block on the centre line with traffic
+        // pressed against it on both sides.
+        return lanes >= 4;
     }
 
     public float GetRoadWidth()

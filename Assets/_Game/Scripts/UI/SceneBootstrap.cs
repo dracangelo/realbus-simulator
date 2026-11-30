@@ -12,6 +12,8 @@ public class SceneBootstrap : MonoBehaviour
 {
     [SerializeField] bool redirectIfNoManagers = true;
     [SerializeField] SceneCatalog sceneCatalog;
+    [Tooltip("Master switch for AI traffic simulation and vehicle pool.")]
+    [SerializeField] bool enableAiTraffic = true;
     [Header("Direct Play Runtime")]
     [SerializeField] bool autoPopulateCityFromOsm = true;
     [SerializeField] bool spawnSupplementalWorldProps = false;
@@ -551,6 +553,18 @@ public class SceneBootstrap : MonoBehaviour
 
     void EnsureAiTrafficSystems()
     {
+        if (!enableAiTraffic)
+        {
+            Debug.Log("SceneBootstrap: AI traffic disabled. No VehiclePool or AIBusScheduleSpawner created.");
+            var existingPool = FindAnyObjectByType<VehiclePool>();
+            if (existingPool != null)
+                Destroy(existingPool.gameObject);
+            var existingBusSpawner = FindAnyObjectByType<AIBusScheduleSpawner>();
+            if (existingBusSpawner != null)
+                Destroy(existingBusSpawner.gameObject);
+            return;
+        }
+
         var graph = FindUsableRoadGraph();
         if (graph == null)
             return;
@@ -873,7 +887,9 @@ public class SceneBootstrap : MonoBehaviour
 
     void EnsureBusDepotManager()
     {
-        BusDepotManager.EnsureExists();
+        var depot = BusDepotManager.EnsureExists();
+        if (depot != null)
+            depot.spawnDepotTraffic = enableAiTraffic;
     }
 
     void EnsureTarmacApplier()
@@ -1375,48 +1391,57 @@ public class SceneBootstrap : MonoBehaviour
         if (city == null)
             return null;
 
+        var converter = CoordinateConverter.Instance ?? FindAnyObjectByType<CoordinateConverter>();
+        RoadGraph roadGraph = null;
+        string sourceDescription = null;
+
         string roadsPath = ResolveRoadsJsonPath(city);
-        if (string.IsNullOrWhiteSpace(roadsPath) || !File.Exists(roadsPath))
+        if (!string.IsNullOrWhiteSpace(roadsPath) && File.Exists(roadsPath))
+        {
+            try
+            {
+                string roadsJson = File.ReadAllText(roadsPath);
+                var response = OverpassResponse.Deserialize(roadsJson);
+                if (response != null && response.elements != null && response.elements.Count > 0 && converter != null)
+                {
+                    roadGraph = RoadGraph.BuildFromOverpassWays(response, converter);
+                    sourceDescription = Path.GetFileName(roadsPath);
+                }
+            }
+            catch (System.Exception ex)
+            {
+                Debug.LogWarning($"SceneBootstrap: Failed parsing {roadsPath}: {ex.Message}");
+            }
+        }
+
+        // Fallback: build directly from in-memory OSMData if roads.json was not found or failed
+        if ((roadGraph == null || roadGraph.nodes.Count == 0) && OSMLoader.Instance != null && OSMLoader.Instance.osmData != null && converter != null)
+        {
+            try
+            {
+                roadGraph = RoadGraph.BuildFromOSMData(OSMLoader.Instance.osmData, converter);
+                sourceDescription = "OSMLoader.osmData";
+            }
+            catch (System.Exception ex)
+            {
+                Debug.LogWarning($"SceneBootstrap: Failed building from OSMData: {ex.Message}");
+            }
+        }
+
+        if (roadGraph == null || roadGraph.nodes == null || roadGraph.nodes.Count == 0)
             return null;
 
-        try
+        var airGraph = AIRoadGraph.FindCityGraph();
+        if (airGraph == null)
         {
-            string roadsJson = File.ReadAllText(roadsPath);
-            var response = OverpassResponse.Deserialize(roadsJson);
-            if (response == null || response.elements == null || response.elements.Count == 0)
-                return null;
-
-            var converter = CoordinateConverter.Instance ?? FindAnyObjectByType<CoordinateConverter>();
-            if (converter == null) return null;
-            var roadGraph = RoadGraph.BuildFromOverpassWays(response, converter);
-
-            if (roadGraph == null || roadGraph.nodes == null || roadGraph.nodes.Count == 0)
-                return null;
-
-            var airGraph = AIRoadGraph.FindCityGraph();
-            if (airGraph == null)
-            {
-                var graphGo = new GameObject("AIRoadGraph");
-                airGraph = graphGo.AddComponent<AIRoadGraph>();
-            }
-
-            RebuildAirRoadGraph(airGraph, roadGraph);
-
-            var alignedGraph = FindUsableRoadGraph(route);
-            if (alignedGraph != null)
-            {
-                Debug.Log(
-                    $"SceneBootstrap: Rebuilt AIRoadGraph for {city.cityName} from {Path.GetFileName(roadsPath)} " +
-                    $"({alignedGraph.NodeCount} nodes).");
-            }
-
-            return alignedGraph;
+            var graphGo = new GameObject("AIRoadGraph");
+            airGraph = graphGo.AddComponent<AIRoadGraph>();
         }
-        catch (System.Exception ex)
-        {
-            Debug.LogWarning($"SceneBootstrap: Failed to rebuild AIRoadGraph for {city.cityName}. {ex.Message}");
-            return null;
-        }
+
+        RebuildAirRoadGraph(airGraph, roadGraph);
+
+        Debug.Log($"SceneBootstrap: Rebuilt AIRoadGraph for {city.cityName} from {sourceDescription} ({airGraph.NodeCount} nodes).");
+        return airGraph;
     }
 
     string ResolveRoadsJsonPath(CityDefinition city)
@@ -1444,70 +1469,7 @@ public class SceneBootstrap : MonoBehaviour
 
     void RebuildAirRoadGraph(AIRoadGraph target, RoadGraph source)
     {
-        if (target == null || source == null || source.nodes == null)
-            return;
-
-        for (int i = target.transform.childCount - 1; i >= 0; i--)
-            Destroy(target.transform.GetChild(i).gameObject);
-
-        var nodes = new AIRoadGraph.RoadNode[source.nodes.Count];
-        for (int i = 0; i < source.nodes.Count; i++)
-        {
-            var sourceNode = source.nodes[i];
-            var pointGo = new GameObject($"Node_{i:0000}");
-            pointGo.transform.SetParent(target.transform, false);
-            pointGo.transform.position = new Vector3(sourceNode.world.x, 0.1f, sourceNode.world.z);
-
-            float speedLimit = 30f;
-            if (sourceNode.edges != null)
-            {
-                for (int edgeIndex = 0; edgeIndex < sourceNode.edges.Count; edgeIndex++)
-                    speedLimit = Mathf.Max(speedLimit, sourceNode.edges[edgeIndex].speedLimitKmh);
-            }
-
-            int[] nextNodeIndices = sourceNode.edges != null
-                ? new int[sourceNode.edges.Count]
-                : System.Array.Empty<int>();
-            int[] laneCounts = sourceNode.edges != null ? new int[sourceNode.edges.Count] : System.Array.Empty<int>();
-            float[] laneWidths = sourceNode.edges != null ? new float[sourceNode.edges.Count] : System.Array.Empty<float>();
-            bool[] oneWays = sourceNode.edges != null ? new bool[sourceNode.edges.Count] : System.Array.Empty<bool>();
-            bool[] sharedLanes = sourceNode.edges != null ? new bool[sourceNode.edges.Count] : System.Array.Empty<bool>();
-            float[] speedLimits = sourceNode.edges != null ? new float[sourceNode.edges.Count] : System.Array.Empty<float>();
-
-            if (sourceNode.edges != null)
-            {
-                for (int edgeIndex = 0; edgeIndex < sourceNode.edges.Count; edgeIndex++)
-                {
-                    var edge = sourceNode.edges[edgeIndex];
-                    nextNodeIndices[edgeIndex] = edge.to;
-                    laneCounts[edgeIndex] = Mathf.Max(1, edge.laneCount);
-                    laneWidths[edgeIndex] = Mathf.Max(2.6f, edge.laneWidth);
-                    oneWays[edgeIndex] = edge.oneWay;
-                    sharedLanes[edgeIndex] = edge.sharedLane;
-                    speedLimits[edgeIndex] = Mathf.Max(10f, edge.speedLimitKmh);
-                }
-            }
-
-            nodes[i] = new AIRoadGraph.RoadNode
-            {
-                id = $"N{i:0000}",
-                point = pointGo.transform,
-                laneCount = laneCounts.Length > 0 ? laneCounts[0] : 1,
-                laneWidth = laneWidths.Length > 0 ? laneWidths[0] : 3.1f,
-                speedLimitKmh = speedLimit,
-                // One signal per approach is bound after the node array is built;
-                // a node-wide light is only the fallback for an unsignalled approach.
-                trafficLight = null,
-                nextNodeIndices = nextNodeIndices,
-                outgoingLaneCounts = laneCounts,
-                outgoingLaneWidths = laneWidths,
-                outgoingOneWays = oneWays,
-                outgoingSharedLanes = sharedLanes,
-                outgoingSpeedLimits = speedLimits
-            };
-        }
-
-        target.nodes = nodes;
+        AIRoadGraph.RebuildFromRoadGraph(target, source);
     }
 
     AIRoadGraph FindUsableRoadGraph(BusRoute route = null)
@@ -1515,6 +1477,8 @@ public class SceneBootstrap : MonoBehaviour
         var graphs = FindObjectsByType<AIRoadGraph>(FindObjectsInactive.Exclude);
         if (graphs == null || graphs.Length == 0)
             return null;
+
+        const float maxGraphDistanceMeters = 2500f;
 
         var city = GameState.Instance?.selectedCity ?? CityManager.Instance?.activeCity;
         if (city == null)
@@ -1566,6 +1530,6 @@ public class SceneBootstrap : MonoBehaviour
             }
         }
 
-        return bestDistance <= 500f ? bestGraph : null;
+        return bestDistance <= maxGraphDistanceMeters ? bestGraph : null;
     }
 }

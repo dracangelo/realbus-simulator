@@ -96,9 +96,11 @@ public static class LiveCityModelImporter
                         if (original != null && materialMap.TryGetValue(original, out var existing)) { materials[i] = existing; continue; }
                         Material converted = MakeMaterial(original, kind, path);
                         string materialPath = $"{Output}/{stem}_{materialIndex++}.mat";
+                        string matName = Path.GetFileNameWithoutExtension(materialPath);
+                        converted.name = matName;
                         var saved = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
                         if (saved == null) { AssetDatabase.CreateAsset(converted, materialPath); saved = converted; }
-                        else { EditorUtility.CopySerialized(converted, saved); Object.DestroyImmediate(converted); EditorUtility.SetDirty(saved); }
+                        else { EditorUtility.CopySerialized(converted, saved); saved.name = matName; Object.DestroyImmediate(converted); EditorUtility.SetDirty(saved); }
                         materials[i] = saved;
                         if (original != null) materialMap[original] = saved;
                     }

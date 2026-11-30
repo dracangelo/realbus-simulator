@@ -24,12 +24,12 @@ public class WorldReadyLoadingScreen : MonoBehaviour
 {
     public static WorldReadyLoadingScreen Instance { get; private set; }
 
-    [SerializeField] float holdAfterReadySeconds = 0.6f;
+    [SerializeField] float holdAfterReadySeconds = 0.25f;
 
     // Even a direct scene play or an extremely fast warm-up should show the card
     // as a finished title, never as a one-frame flash between the scene loader
     // disappearing and the cockpit appearing.
-    [SerializeField] float minimumVisibleSeconds = 0.9f;
+    [SerializeField] float minimumVisibleSeconds = 0.5f;
 
     // The overlay has to outlast the async world warm-up (tiles, road meshes,
     // near-ring buildings, depot placement). Hiding early is what made the game
@@ -327,7 +327,7 @@ public class WorldReadyLoadingScreen : MonoBehaviour
         Destroy(gameObject);
     }
 
-    /// <summary>Holds every drive input at zero for whichever bus is current.</summary>
+    /// <summary>Holds every drive input at zero and freezes physics for whichever bus is current during world loading.</summary>
     void LockInput()
     {
         BusController bus = MissionManager.Instance != null ? MissionManager.Instance.busController : null;
@@ -335,19 +335,50 @@ public class WorldReadyLoadingScreen : MonoBehaviour
         if (bus == null) return;
 
         if (lockedBus != null && lockedBus != bus)
+        {
             lockedBus.inputLocked = false;
+        }
         lockedBus = bus;
         if (!bus.inputLocked) bus.inputLocked = true;
+        if (bus.TryGetComponent<Rigidbody>(out var rb))
+        {
+            if (!rb.isKinematic)
+            {
+                rb.linearVelocity = Vector3.zero;
+                rb.angularVelocity = Vector3.zero;
+            }
+            rb.isKinematic = true;
+        }
     }
 
     void ReleaseInput()
     {
-        if (lockedBus != null) lockedBus.inputLocked = false;
+        if (lockedBus != null)
+        {
+            lockedBus.inputLocked = false;
+            if (lockedBus.TryGetComponent<Rigidbody>(out var lockedRb))
+            {
+                lockedRb.isKinematic = false;
+                lockedRb.linearVelocity = Vector3.zero;
+                lockedRb.angularVelocity = Vector3.zero;
+            }
+        }
         lockedBus = null;
         // A SceneBootstrap prefab swap can leave a second body behind; unlock every
         // one of them rather than only the one this component happened to track.
         foreach (BusController bus in FindObjectsByType<BusController>(FindObjectsInactive.Exclude))
-            if (bus != null) bus.inputLocked = false;
+        {
+            if (bus != null)
+            {
+                bus.inputLocked = false;
+                if (bus.TryGetComponent<Rigidbody>(out var rb))
+                {
+                    rb.isKinematic = false;
+                    rb.linearVelocity = Vector3.zero;
+                    rb.angularVelocity = Vector3.zero;
+                }
+            }
+        }
     }
 
     void NextTip()

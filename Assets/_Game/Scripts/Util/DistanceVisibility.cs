@@ -9,7 +9,7 @@ using UnityEngine;
 /// </summary>
 public class DistanceVisibility : MonoBehaviour
 {
-    public float visibleDistance = 320f;
+    public float visibleDistance = 480f;
     public float checkInterval = 0.5f;
 
     Renderer[] renderers;

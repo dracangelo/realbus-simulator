@@ -19,14 +19,14 @@ public class WorldPreloadCoordinator : MonoBehaviour
 {
     public static WorldPreloadCoordinator Instance { get; private set; }
 
-    [SerializeField] float coreResourceTimeoutSeconds = 8f;
-    [SerializeField] float nearTilesTimeoutSeconds = 9f;
-    [SerializeField] float roadTimeoutSeconds = 8f;
-    [SerializeField] float buildingTimeoutSeconds = 12f;
-    [SerializeField] float trafficTimeoutSeconds = 8f;
-    [SerializeField] float sceneryTimeoutSeconds = 9f;
-    [SerializeField] float detailTimeoutSeconds = 18f;
-    [SerializeField] float overallTimeoutSeconds = 32f;
+    [SerializeField] float coreResourceTimeoutSeconds = 4f;
+    [SerializeField] float nearTilesTimeoutSeconds = 6f;
+    [SerializeField] float roadTimeoutSeconds = 5f;
+    [SerializeField] float buildingTimeoutSeconds = 6f;
+    [SerializeField] float trafficTimeoutSeconds = 4f;
+    [SerializeField] float sceneryTimeoutSeconds = 5f;
+    [SerializeField] float detailTimeoutSeconds = 8f;
+    [SerializeField] float overallTimeoutSeconds = 14f;
 
     public bool IsReady { get; private set; }
     public bool TimedOut { get; private set; }

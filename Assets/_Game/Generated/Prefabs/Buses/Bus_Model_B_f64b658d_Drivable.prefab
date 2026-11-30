@@ -505,8 +505,14 @@ MonoBehaviour:
   maxBrakeTorque: 12000
   retarderStrength: 3000
   releaseParkingBrakeOnThrottle: 1
+  autoRetarderEngageGrade: -0.06
+  autoRetarderMinSpeedKmh: 15
   brakeHeat: 0
   maxBrakeHeat: 100
+  descentBrakeFadeGrade: -0.04
+  descentBrakeFadeMultiplier: 2
+  hillStartHoldGrade: 0.04
+  hillStartHoldSeconds: 1.5
   dragCoefficient: 0.65
   frontalArea: 8.5
   airDensity: 1.225

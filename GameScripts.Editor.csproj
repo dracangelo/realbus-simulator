@@ -52,6 +52,7 @@
     <Analyzer Include="/home/drac/Unity/Hub/Editor/6000.6.0f1/Editor/Data/BCLExtensions/TargetingPacks/netstandard2.1/analyzers/dotnet/roslyn4.0/cs/System.Text.Json.SourceGeneration.dll" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="Assets/_Game/Scripts/Editor/RoadBarrierImporter.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/BuildingsAndPoiDownloader.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/TrafficStressTestSceneBuilder.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/NewModelPackImporter.cs" />

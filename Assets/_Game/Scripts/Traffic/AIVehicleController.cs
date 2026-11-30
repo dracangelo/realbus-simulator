@@ -600,6 +600,21 @@ public class AIVehicleController : MonoBehaviour
         float desiredSpeed = ResolveDesiredSpeedKmh();
         float safeSpeed = ApplyTrafficAndFollowingRules(desiredSpeed);
         MoveVehicle(travelDir, safeSpeed);
+
+        // Post-movement road clamp: the velocity set by MoveVehicle can carry a
+        // body onto the verge during a turn or lane change. Snap it back onto
+        // the drawn tarmac every frame so traffic never rides the grass.
+        if (TrafficLane.RuntimeSurface != null && !TrafficLane.RuntimeSurface.IsEmpty)
+        {
+            Vector3 afterMove = transform.position;
+            Vector3 clamped = TrafficLane.ClampToSurface(TrafficLane.RuntimeSurface, afterMove, bodyHalfWidth);
+            if ((clamped - afterMove).sqrMagnitude > .0001f)
+            {
+                transform.position = clamped;
+                if (rb != null) rb.position = clamped;
+            }
+        }
+
         UpdateStuckRecovery();
 
         // The link ends at its lane point, not at the bare node: a vehicle offset to its
@@ -934,7 +949,7 @@ public class AIVehicleController : MonoBehaviour
 
     float ResolveDesiredSpeedKmh()
     {
-        float speedLimit = obeySpeedLimits ? roadGraph.GetSpeedLimitKmh(currentNodeIndex, targetNodeIndex) : 45f;
+        float speedLimit = roadGraph.GetSpeedLimitKmh(currentNodeIndex, targetNodeIndex);
         float typeFactor;
         switch (vehicleType)
         {
@@ -987,13 +1002,12 @@ public class AIVehicleController : MonoBehaviour
             }
         }
 
-        if (obeyTrafficSignals && vehicleType != VehicleType.Emergency)
+        // Every vehicle, including emergency types, must stop for red signals.
+        // The emergency-yield pull-over is handled separately by PullOverForEmergency.
+        if (roadGraph.IsRedSignal(currentNodeIndex, targetNodeIndex))
         {
-            if (roadGraph.IsRedSignal(currentNodeIndex, targetNodeIndex))
-            {
-                float distToSignal = Vector3.Distance(transform.position, roadGraph.GetNodePosition(targetNodeIndex));
-                result = Mathf.Min(result, RealismRules.StoppingSpeedKmh(distToSignal, vehicleLength * 0.5f + 3f, maxBrake * 0.65f));
-            }
+            float distToSignal = Vector3.Distance(transform.position, roadGraph.GetNodePosition(targetNodeIndex));
+            result = Mathf.Min(result, RealismRules.StoppingSpeedKmh(distToSignal, vehicleLength * 0.5f + 3f, maxBrake * 0.65f));
         }
 
         // Never enter a junction whose far side has no room for this body. Stopping
@@ -1087,14 +1101,60 @@ public class AIVehicleController : MonoBehaviour
             Vector3 side = Vector3.Cross(Vector3.up, forwardDir).normalized;
             velocity += side * Mathf.Clamp(-laneShift * .9f, -1.6f, 1.6f);
         }
-        velocity.y = rb.linearVelocity.y;
-        rb.linearVelocity = velocity;
-        rb.angularVelocity = Vector3.zero;
-
-        if (forwardDir.sqrMagnitude > 0.001f)
+        Vector3 current = transform.position;
+        float targetY = current.y;
+        if (roadGraph != null && roadGraph.IsValidNode(currentNodeIndex) && roadGraph.IsValidNode(targetNodeIndex))
         {
-            Quaternion look = Quaternion.LookRotation(forwardDir, Vector3.up);
-            rb.MoveRotation(Quaternion.Slerp(rb.rotation, look, turnRate * Time.fixedDeltaTime));
+            LaneFrame f = TrafficLane.Frame(roadGraph, currentNodeIndex, targetNodeIndex, laneIndex, laneShift);
+            if (f.IsValid)
+            {
+                float a = f.AlongOf(current);
+                targetY = Mathf.Lerp(f.Start.y, f.End.y, a);
+            }
+            else
+            {
+                targetY = roadGraph.GetNodePosition(currentNodeIndex).y;
+            }
+        }
+
+        if (rb != null && rb.isKinematic)
+        {
+            Vector3 nextPos = current + velocity * Time.fixedDeltaTime;
+            nextPos.y = Mathf.MoveTowards(current.y, targetY, 6f * Time.fixedDeltaTime);
+            rb.MovePosition(nextPos);
+            transform.position = nextPos;
+
+            if (forwardDir.sqrMagnitude > 0.001f)
+            {
+                Quaternion look = Quaternion.LookRotation(forwardDir, Vector3.up);
+                Quaternion rot = Quaternion.Slerp(transform.rotation, look, turnRate * Time.fixedDeltaTime);
+                rb.MoveRotation(rot);
+                transform.rotation = rot;
+            }
+        }
+        else if (rb == null)
+        {
+            Vector3 nextPos = current + velocity * Time.fixedDeltaTime;
+            nextPos.y = Mathf.MoveTowards(current.y, targetY, 6f * Time.fixedDeltaTime);
+            transform.position = nextPos;
+
+            if (forwardDir.sqrMagnitude > 0.001f)
+            {
+                Quaternion look = Quaternion.LookRotation(forwardDir, Vector3.up);
+                transform.rotation = Quaternion.Slerp(transform.rotation, look, turnRate * Time.fixedDeltaTime);
+            }
+        }
+        else
+        {
+            velocity.y = (targetY - current.y) * 4f;
+            rb.linearVelocity = velocity;
+            rb.angularVelocity = Vector3.zero;
+
+            if (forwardDir.sqrMagnitude > 0.001f)
+            {
+                Quaternion look = Quaternion.LookRotation(forwardDir, Vector3.up);
+                rb.MoveRotation(Quaternion.Slerp(rb.rotation, look, turnRate * Time.fixedDeltaTime));
+            }
         }
 
         currentSpeedKmh = newMs * 3.6f;

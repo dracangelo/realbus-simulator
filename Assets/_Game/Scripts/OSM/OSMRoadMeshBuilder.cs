@@ -57,8 +57,12 @@ public class OSMRoadMeshBuilder : MonoBehaviour
     [Header("Median Barriers")]
     public bool autoGenerateMedianBarriers = true;
     public string medianBarrierResourcePath = "BussimAssets/road_fbarrier1";
+    [Tooltip("Maximum gap between barrier pieces. Pieces are packed at the imported model's own length when this is larger.")]
     public float medianBarrierSpacingMeters = 4.5f;
+    [Tooltip("Extra vertical offset above the measured bottom of the imported barrier.")]
     public float medianBarrierLift = 0.02f;
+    [Tooltip("Global piece budget for streamed roads. Stops a motorway-heavy city from turning the barrier into an unbounded prop count.")]
+    public int maxMedianBarrierPieces = 900;
 
     [Header("Settings")]
     // Must be > MapTileLoader.tileSurfaceY (0.15) so roads render on top of map tiles.
@@ -134,6 +138,8 @@ public class OSMRoadMeshBuilder : MonoBehaviour
     private bool hasRoadVisualBounds;
     private GameObject medianBarrierPrefab;
     private bool medianBarrierLoadAttempted;
+    private MedianBarrierStyle medianBarrierStyle;
+    private int medianBarrierPiecesBuilt;
     private PhysicsMaterial runtimeRoadPhysicMaterial;
     private Material runtimeBoundaryMaterial;
     private Material runtimeShoulderMaterial;
@@ -198,6 +204,11 @@ public class OSMRoadMeshBuilder : MonoBehaviour
         {
             EnsureRoadVisualPrefabLoaded();
             BuildRoads(OSMLoader.Instance?.osmData);
+            var cityGraph = AIRoadGraph.FindCityGraph();
+            if ((cityGraph == null || cityGraph.NodeCount == 0) && OSMLoader.Instance?.osmData != null)
+            {
+                AIRoadGraph.BuildFromOSMData(OSMLoader.Instance.osmData);
+            }
         }
         catch (Exception exception)
         {
@@ -229,11 +240,19 @@ public class OSMRoadMeshBuilder : MonoBehaviour
 
         if (streamRoadsRoutine != null) StopCoroutine(streamRoadsRoutine);
         roadsBuilt = false;
+        // A fresh road set starts a fresh barrier budget. The old hierarchy is
+        // destroyed below, so its pieces are not counted against the new one.
+        medianBarrierPiecesBuilt = 0;
         SurfaceIndex = RoadSurfaceIndex.Build(data, GPSManager.Instance.GpsToWorld);
         var colliderMaterial = ResolveRoadPhysicsMaterial();
 
         if (roadsParent != null)
+        {
+            FloatingOriginManager.Unregister(roadsParent.transform);
             Destroy(roadsParent);
+        }
+
+        StreetLightManager.Instance?.BeginRoadSet();
 
         roadsParent = new GameObject("OSM_Roads");
         roadsParent.transform.position = Vector3.zero;
@@ -414,7 +433,7 @@ public class OSMRoadMeshBuilder : MonoBehaviour
             BuildMedianBarrier(roadObj.transform, points, way.GetRoadWidth(), way.GetOneWayDirectionSign(), way.id);
 
         // Section 3.4: street lights along the road, on at night.
-        StreetLightManager.Instance?.PlaceLightsAlongRoad(points, way, width);
+        StreetLightManager.Instance?.PlaceLightsAlongRoad(points, way, width, roadObj.transform);
 
         return true;
     }
@@ -740,9 +759,10 @@ public class OSMRoadMeshBuilder : MonoBehaviour
                     Vector3 norm = Vector3.Cross(Vector3.up, dir).normalized * halfWidth;
 
                     float t = 0f;
-                    while (t < len)
+                    while (t < len - 0.005f)
                     {
                         float phase = (accumDist + t) % cycle;
+                        if (phase < 0f) phase += cycle;
                         float step;
                         if (phase < dashLen)
                         {
@@ -763,7 +783,10 @@ public class OSMRoadMeshBuilder : MonoBehaviour
                         else
                         {
                             // Inside a gap: skip ahead to the next dash.
-                            step = Mathf.Min(cycle - phase, len - t);
+                            float gapRemaining = cycle - phase;
+                            if (gapRemaining < 0.005f)
+                                gapRemaining = 0.005f;
+                            step = Mathf.Min(gapRemaining, len - t);
                         }
 
                         // A run whose length lands just past a dash boundary leaves a
@@ -773,6 +796,9 @@ public class OSMRoadMeshBuilder : MonoBehaviour
                         // Stop the run rather than stall the frame.
                         if (!TryAdvance(t, step, out float advanced))
                         {
+                            if (len - t <= 0.05f)
+                                break;
+
                             UnadvanceableRunCount++;
                             if (!warnedUnadvanceableRun)
                             {
@@ -1274,7 +1300,15 @@ public class OSMRoadMeshBuilder : MonoBehaviour
 
         medianBarrierPrefab = Resources.Load<GameObject>(medianBarrierResourcePath);
         if (medianBarrierPrefab == null)
+        {
             Debug.LogWarning($"OSM: Median barrier model not found at Resources path '{medianBarrierResourcePath}'.");
+            return;
+        }
+
+        // The raw FBX is centred on its pivot and runs along X with no resolved
+        // albedo. Measure it once so every placed piece sits on the tarmac, runs
+        // with the road and shares the concrete surface.
+        medianBarrierStyle = MedianBarrierStyle.Measure(medianBarrierPrefab);
     }
 
     bool TryMeasureRoadVisualBounds(out Bounds bounds)
@@ -1372,49 +1406,76 @@ public class OSMRoadMeshBuilder : MonoBehaviour
     void BuildMedianBarrier(Transform parent, List<Vector3> points, float roadWidth, int directionSign, long wayId)
     {
         EnsureMedianBarrierPrefabLoaded();
-        if (medianBarrierPrefab == null || points == null || points.Count < 2)
+        if (medianBarrierPrefab == null || medianBarrierStyle == null || points == null || points.Count < 2)
             return;
 
-        for (int i = 1; i < points.Count; i++)
+        int budget = Mathf.Max(0, maxMedianBarrierPieces - medianBarrierPiecesBuilt);
+        if (budget <= 0)
+            return;
+
+        bool twoWay = directionSign == 0;
+        bool leftTraffic = RoadSpawnResolver.ResolveCountry()?.DrivesOnLeft == true;
+        float lateralOffset = MedianBarrierStyle.LateralOffset(twoWay, leftTraffic, directionSign, roadWidth);
+        float spacing = medianBarrierStyle.EffectiveSpacing(medianBarrierSpacingMeters);
+        // Keep pieces clear of every other way's drawn surface, not just its
+        // centreline. A crossing carriageway is several metres wide, and a piece
+        // is more than a point along the road, so the check needs the half length
+        // and spacing on top of a junction-sized margin.
+        float clearance = Mathf.Max(5f, spacing + medianBarrierStyle.length * .5f);
+
+        for (int i = 1; i < points.Count && budget > 0; i++)
         {
             Vector3 from = points[i - 1];
             Vector3 to = points[i];
             Vector3 segment = to - from;
             float segmentLength = segment.magnitude;
-            if (segmentLength < 1f)
+            if (segmentLength < medianBarrierStyle.length * .5f)
                 continue;
 
             Vector3 direction = segment / segmentLength;
-            Quaternion rotation = Quaternion.LookRotation(direction, Vector3.up);
-            int pieceCount = Mathf.Max(1, Mathf.FloorToInt(segmentLength / Mathf.Max(1f, medianBarrierSpacingMeters)));
+            // Pieces are centred in equal slots rather than started at the segment
+            // head. The old loop placed one piece past the segment end, which put
+            // concrete into the junction mouth and beyond the way it belonged to.
+            int pieceCount = Mathf.Max(1, Mathf.CeilToInt(segmentLength / spacing));
+            // Short links must not be stuffed with overlapping blocks. At least
+            // three quarters of a block of forward progress per piece keeps a
+            // three-metre stub to one barrier instead of two on top of each other.
+            int maximumPieces = Mathf.Max(1,
+                Mathf.FloorToInt(segmentLength / (medianBarrierStyle.length * .75f)));
+            pieceCount = Mathf.Min(pieceCount, maximumPieces);
+            float step = segmentLength / pieceCount;
+            Quaternion rotation = Quaternion.LookRotation(direction, Vector3.up) *
+                medianBarrierStyle.axisRotation;
 
-            for (int pieceIndex = 0; pieceIndex <= pieceCount; pieceIndex++)
+            for (int pieceIndex = 0; pieceIndex < pieceCount && budget > 0; pieceIndex++)
             {
-                float distance = Mathf.Min(segmentLength, pieceIndex * medianBarrierSpacingMeters);
-                // An OSM one-way way represents an entire carriageway. Its
-                // centreline is NOT the median between opposing traffic.
-                bool leftTraffic = RoadSpawnResolver.ResolveCountry()?.DrivesOnLeft == true;
-                // The median sits on the far side of the centreline from the driven
-                // carriageway, which is the negation of the shared kerb-side sign.
-                float medianSide = -TrafficLane.SideSign(leftTraffic) *
-                    (directionSign < 0 ? -1f : 1f);
+                float t = (pieceIndex + .5f) / pieceCount;
+                float distance = (pieceIndex + .5f) * step;
                 // Follow the baked road elevation: points already carry the grade
                 // profile (section 3.3), so the barrier sits on the road surface
                 // even on hills and vertical curves.
-                float t = distance / Mathf.Max(1f, segmentLength);
                 Vector3 position = from + direction * distance +
-                    Vector3.Cross(Vector3.up, direction) * medianSide * (roadWidth * .5f + .4f);
-                position.y = Mathf.Lerp(from.y, to.y, t) + medianBarrierLift;
-                if (SurfaceIndex.Contains(position, Mathf.Max(3f, medianBarrierSpacingMeters), wayId)) continue;
+                    Vector3.Cross(Vector3.up, direction) * lateralOffset;
+                position.y = Mathf.Lerp(from.y, to.y, t) + medianBarrierLift +
+                    medianBarrierStyle.bottomOffset;
+                if (SurfaceIndex.Contains(position, clearance, wayId)) continue;
 
                 var barrier = Instantiate(medianBarrierPrefab, position, rotation, parent);
                 barrier.name = $"MedianBarrier_{i}_{pieceIndex}";
-                float lateralScale = Mathf.Clamp(roadWidth / 8f, 0.85f, 1.2f);
-                barrier.transform.localScale = new Vector3(
-                    barrier.transform.localScale.x * lateralScale,
-                    barrier.transform.localScale.y,
-                    barrier.transform.localScale.z);
+                medianBarrierStyle.ApplyAppearance(barrier);
+                // Barriers are street furniture, not invisible walls: the lanes on
+                // either side remain driveable and a glancing AI turn must not be
+                // stopped by a physics body the road graph does not know about.
+                foreach (var collider in barrier.GetComponentsInChildren<Collider>(true))
+                    collider.enabled = false;
+                foreach (var renderer in barrier.GetComponentsInChildren<Renderer>(true))
+                {
+                    renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    renderer.receiveShadows = true;
+                }
                 ApplyLayerRecursively(barrier, parent.gameObject.layer);
+                medianBarrierPiecesBuilt++;
+                budget--;
             }
         }
     }

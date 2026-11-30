@@ -30,11 +30,11 @@ public class NearFieldAssetWarmup : MonoBehaviour
     [SerializeField] float fovRadiusMeters = 260f;
 
     [Header("Budgets")]
-    [SerializeField] float resourceTimeoutSeconds = 8f;
-    [SerializeField] float spawnerTimeoutSeconds = 15f;
+    [SerializeField] float resourceTimeoutSeconds = 4f;
+    [SerializeField] float spawnerTimeoutSeconds = 5f;
     [Tooltip("How long a spawner may take to appear before a scene without it is treated as complete.")]
-    [SerializeField] float spawnerDiscoverySeconds = 2f;
-    [SerializeField] float overallTimeoutSeconds = 20f;
+    [SerializeField] float spawnerDiscoverySeconds = 1.5f;
+    [SerializeField] float overallTimeoutSeconds = 10f;
 
     public bool IsReady { get; private set; }
     public bool TimedOut { get; private set; }
@@ -60,6 +60,7 @@ public class NearFieldAssetWarmup : MonoBehaviour
     readonly List<Object> retained = new List<Object>();
     readonly HashSet<string> queued = new HashSet<string>();
     readonly HashSet<string> folders = new HashSet<string>();
+    bool barrierMaterialRequested;
 
     StopPropSpawner stopSpawner;
     RuntimeEnvironmentSpawner environmentSpawner;
@@ -238,6 +239,17 @@ public class NearFieldAssetWarmup : MonoBehaviour
         {
             QueuePrefab(roads.roadModelResourcePath);
             QueuePrefab(roads.medianBarrierResourcePath);
+        }
+
+        // The barrier prefab's own material is untextured; the road builder swaps
+        // in this generated concrete asset. Loading it with the prefab keeps the
+        // first streamed motorway piece from paying for it mid-drive. The queue
+        // method runs every frame of the warm-up, so only start the request once.
+        if (!barrierMaterialRequested)
+        {
+            barrierMaterialRequested = true;
+            ResourceRequest barrierMaterial = Resources.LoadAsync<Material>(MedianBarrierStyle.MaterialResourcePath);
+            if (barrierMaterial != null) requests.Add(barrierMaterial);
         }
 
         PrewarmFolder("BusStopsGenerated");

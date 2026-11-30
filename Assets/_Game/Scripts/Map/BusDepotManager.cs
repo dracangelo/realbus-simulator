@@ -930,7 +930,7 @@ public class BusDepotManager : MonoBehaviour
         if (depotRoadLines.Count == 0) return;
 
         float corridor = depotRoadWidth * 0.5f + 0.8f;
-        var colliders = Object.FindObjectsByType<BoxCollider>(FindObjectsSortMode.None);
+        var colliders = Object.FindObjectsByType<BoxCollider>(FindObjectsInactive.Exclude);
         for (int i = 0; i < colliders.Length; i++)
         {
             BoxCollider collider = colliders[i];
@@ -1447,6 +1447,7 @@ public class BusDepotManager : MonoBehaviour
         var trafficGo = new GameObject("Depot_Traffic");
         trafficGo.transform.SetParent(parent, false);
         var traffic = trafficGo.AddComponent<DepotTrafficSpawner>();
+        traffic.enableTraffic = true;
         traffic.Init(parent, depotRoadLines, currentKerbPosition,
             new Vector2(yardWidth * 0.5f, yardDepth * 0.5f), bus, currentKerbPosition.y);
         currentTraffic = traffic;

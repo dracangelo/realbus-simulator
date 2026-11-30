@@ -118,12 +118,49 @@ public class BusController : MonoBehaviour
         {
             body.position = position;
             body.rotation = rotation;
-            body.linearVelocity = Vector3.zero;
-            body.angularVelocity = Vector3.zero;
+            if (!body.isKinematic)
+            {
+                body.linearVelocity = Vector3.zero;
+                body.angularVelocity = Vector3.zero;
+            }
             body.WakeUp();
         }
         transform.SetPositionAndRotation(position, rotation);
         Physics.SyncTransforms();
+    }
+
+    /// <summary>
+    /// Rescues the bus if it somehow drops through the world into the void, placing it safely on the road.
+    /// </summary>
+    public void RecoverFromVoidFall()
+    {
+        Vector3 recoverPos = transform.position;
+        recoverPos.y = 1.5f;
+
+        // Try raycasting down from above to find the road surface
+        Vector3 castStart = new Vector3(recoverPos.x, 300f, recoverPos.z);
+        if (Physics.Raycast(castStart, Vector3.down, out RaycastHit hit, 500f, ~0, QueryTriggerInteraction.Ignore))
+        {
+            recoverPos = hit.point + Vector3.up * 0.8f;
+        }
+        else if (MissionManager.Instance != null && MissionManager.Instance.currentRoute != null &&
+                 MissionManager.Instance.currentRoute.stops != null && MissionManager.Instance.currentRoute.stops.Length > 0 &&
+                 GPSManager.Instance != null)
+        {
+            // Fallback to route start
+            recoverPos = GPSManager.Instance.GpsToWorld(
+                MissionManager.Instance.currentRoute.stops[0].latitude,
+                MissionManager.Instance.currentRoute.stops[0].longitude);
+            recoverPos.y += 1.2f;
+        }
+
+        Teleport(recoverPos, transform.rotation);
+        if (rb != null)
+        {
+            rb.linearVelocity = Vector3.zero;
+            rb.angularVelocity = Vector3.zero;
+        }
+        Debug.LogWarning($"BusController: Recovered bus from void fall! Placed safely at {recoverPos}.");
     }
 
     void Awake()
@@ -226,6 +263,13 @@ public class BusController : MonoBehaviour
     {
         if (rb == null || engineData == null || transmissionData == null)
             return;
+
+        // Fall protection: If the bus falls through the world (e.g. before roads stream in or during an anomalous physics pop),
+        // recover safely back to road elevation rather than falling into the void infinitely.
+        if (transform.position.y < -25f)
+        {
+            RecoverFromVoidFall();
+        }
 
         // Section 3.4: read the baked road grade once per physics step so every
         // downstream system (retarder, brake fade, hill start, HUD, fuel) agrees.

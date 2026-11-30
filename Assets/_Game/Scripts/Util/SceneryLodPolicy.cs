@@ -23,10 +23,10 @@ public static class SceneryLodPolicy
     // Screen-relative heights at which a LOD group changes level. LODGroup
     // measures the group's bounds against the screen, so a tall tower keeps its
     // detail further out than a two-storey house at the same distance.
-    public const float BuildingLod1ScreenHeight = 0.06f;
-    public const float BuildingLod2ScreenHeight = 0.02f;
-    public const float PropLod1ScreenHeight = 0.05f;
-    public const float PropLod2ScreenHeight = 0.018f;
+    public const float BuildingLod1ScreenHeight = 0.035f;
+    public const float BuildingLod2ScreenHeight = 0.015f;
+    public const float PropLod1ScreenHeight = 0.030f;
+    public const float PropLod2ScreenHeight = 0.012f;
 
     // A mesh below this cost is already as cheap as its own box proxy. Adding a
     // LODGroup to a few dozen procedural quads would cost more than it saves.
@@ -36,9 +36,9 @@ public static class SceneryLodPolicy
     // Tiny street furniture stops being readable long before a tree does. These
     // are the distances at which the streamer deactivates the renderer; the
     // object itself stays alive so walking back toward it is instant.
-    public const float VegetationRenderDistance = 240f;
-    public const float TinyPropRenderDistance = 130f;
-    public const float PedestrianRenderDistance = 120f;
+    public const float VegetationRenderDistance = 340f;
+    public const float TinyPropRenderDistance = 180f;
+    public const float PedestrianRenderDistance = 160f;
 
     /// <summary>How far a street prop of this kind is drawn around the bus.</summary>
     public static float PropRenderDistance(LiveCityCatalog.Kind kind)

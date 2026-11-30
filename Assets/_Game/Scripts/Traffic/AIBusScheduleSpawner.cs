@@ -16,6 +16,10 @@ public class AIBusScheduleSpawner : MonoBehaviour
         public int maxConcurrentBuses = 3;
     }
 
+    [Header("Master Control")]
+    [Tooltip("Enable scheduled ambient AI buses.")]
+    public bool enableTraffic = true;
+
     [Header("Prefabs")]
     public GameObject aiBusPrefab;
     public ScheduledAIBusRoute[] routes;
@@ -54,6 +58,13 @@ public class AIBusScheduleSpawner : MonoBehaviour
 
     void Start()
     {
+        if (!enableTraffic)
+        {
+            Debug.Log("[AIBusScheduleSpawner] AI buses disabled (enableTraffic = false).");
+            enabled = false;
+            return;
+        }
+
         if (routes == null || routes.Length == 0) return;
 
         if (aiBusPrefab != null)
@@ -94,7 +105,7 @@ public class AIBusScheduleSpawner : MonoBehaviour
 
     void Update()
     {
-        if (aiBusPrefab == null || routes == null) return;
+        if (!enableTraffic || aiBusPrefab == null || routes == null) return;
 
         ResolvePlayerBus();
         float now = ScheduleManager.Instance != null ? ScheduleManager.Instance.currentTimeMinutes : 8f * 60f;

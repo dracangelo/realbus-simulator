@@ -96,6 +96,12 @@ public class OsmTrafficSignalSpawner : MonoBehaviour
             var instance = Object.Instantiate(housing, root.transform);
             instance.name = "Signal housing";
             instance.transform.localPosition = new Vector3(lateralOffset, 2.15f, 0f);
+            // The generated prefab's LOD1/LOD2 cube proxies were saved with no
+            // material because their shared proxy material is a DontSave runtime
+            // object. They render nothing, so the housing vanished at the exact
+            // distance where a driver first looks for the light. Give any
+            // material-less proxy the same pole surface as the mast.
+            RepairMissingMaterials(instance);
             // The model's face points along its local +Z. Turning it to root -Z
             // points the face back along the road, at the traffic approaching the
             // junction from behind the signal.
@@ -131,6 +137,39 @@ public class OsmTrafficSignalSpawner : MonoBehaviour
 
         light.redLight = lenses[0]; light.amberLight = lenses[1]; light.greenLight = lenses[2];
         return light;
+    }
+
+    /// <summary>
+    /// Repairs imported prefab renderers whose material reference was dropped on
+    /// save (the LOD proxies are the ones affected) and keeps the housing out of
+    /// the shadow pass. A null material is not merely an untextured surface: the
+    /// renderer draws nothing at all, so the traffic light disappears at range.
+    /// </summary>
+    static void RepairMissingMaterials(GameObject instance)
+    {
+        if (instance == null) return;
+        Material fallback = PoleMaterial();
+        foreach (var renderer in instance.GetComponentsInChildren<Renderer>(true))
+        {
+            if (renderer == null) continue;
+            Material[] materials = renderer.sharedMaterials;
+            if (materials == null || materials.Length == 0)
+            {
+                if (fallback != null) renderer.sharedMaterial = fallback;
+            }
+            else
+            {
+                bool changed = false;
+                for (int i = 0; i < materials.Length; i++)
+                {
+                    if (materials[i] != null) continue;
+                    materials[i] = fallback;
+                    changed = true;
+                }
+                if (changed) renderer.sharedMaterials = materials;
+            }
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
     }
 
     static void AddPole(Transform parent, float localX)

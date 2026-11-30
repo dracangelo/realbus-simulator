@@ -1032,6 +1032,7 @@ public class GameScriptsTests
         prefab.AddComponent<SplineVehicle>();
 
         var vehiclePool = CreateComponent<VehiclePool>("VehiclePool");
+        vehiclePool.enableTraffic = true;
         vehiclePool.roadGraph = graph;
         vehiclePool.allowAutoResolveRoadGraph = false;
         vehiclePool.poolSizePerScene = 20;

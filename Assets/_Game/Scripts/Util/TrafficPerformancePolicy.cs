@@ -23,8 +23,8 @@ public static class TrafficPerformancePolicy
     // ── Active fleet ────────────────────────────────────────────────────────
     // The daily curve scales the active count between these fractions. 0.62 at
     // rush hour leaves about 74 of the 120 imported bodies on the road, against
-    // 147 before, while a quiet hour still keeps a floor under an empty street.
-    public const float MinActiveFraction = 0.32f;
+    // 147 before, while a quiet hour still keeps a visible floor under the street.
+    public const float MinActiveFraction = 0.50f;
     public const float MaxActiveFraction = 0.62f;
     public const int ImportedMinActiveVehicles = 12;
     public const int FallbackMinActiveVehicles = 8;
@@ -63,7 +63,7 @@ public static class TrafficPerformancePolicy
     // ── Presentation ────────────────────────────────────────────────────────
     // Headlights and other per-vehicle presentation stop being readable long
     // before the car does. Only components that actually exist are touched.
-    public const float PresentationDistanceMeters = 160f;
+    public const float PresentationDistanceMeters = 280f;
 
     /// <summary>Seconds between spline updates for a vehicle this far from the bus. Zero means every frame.</summary>
     public static float SplineUpdateInterval(float distanceMeters)

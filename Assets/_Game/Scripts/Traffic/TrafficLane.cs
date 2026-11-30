@@ -469,7 +469,7 @@ public static class TrafficLane
 
     /// <summary>True when <paramref name="point"/> falls on drawn asphalt.</summary>
     public static bool IsOnAsphalt(RoadSurfaceIndex roads, Vector3 point, float clearance = 0f)
-        => roads != null && !roads.IsEmpty && roads.Contains(point, Mathf.Max(0f, clearance));
+        => roads == null || roads.IsEmpty || roads.Contains(point, Mathf.Max(0f, clearance));
 
     /// <summary>
     /// The final road rail: the drawn asphalt, not the graph. <see cref="ClampToRoad"/>

@@ -9,7 +9,7 @@ using UnityEngine;
 public class RoadGraphFinder : MonoBehaviour
 {
     public static RoadGraphFinder Instance { get; private set; }
-    public RoadGraph graph;
+    [System.NonSerialized] public RoadGraph graph;
 
     void Awake()
     {
@@ -26,5 +26,5 @@ public class RoadGraphFinder : MonoBehaviour
 /// </summary>
 public class RoadGraphRuntimeHost : MonoBehaviour
 {
-    public RoadGraph graph;
+    [System.NonSerialized] public RoadGraph graph;
 }

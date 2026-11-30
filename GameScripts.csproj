@@ -291,6 +291,7 @@
     <Compile Include="Assets/_Game/Scripts/OSM/RoadWidthPolicy.cs" />
     <Compile Include="Assets/_Game/Scripts/OSM/OSMBuildingLoader.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/VehiclePolishEffects.cs" />
+    <Compile Include="Assets/_Game/Scripts/Map/MedianBarrierStyle.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/MissionBriefingUI.cs" />
     <Compile Include="Assets/_Game/Scripts/OSM/RoadRoutePathBuilder.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/CitySelectUI.cs" />

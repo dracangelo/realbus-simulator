@@ -30,6 +30,20 @@ public class VehiclePool : MonoBehaviour
         [Range(0f, 1f)] public float weight = 1f;
     }
 
+    [Header("Master Control")]
+    [Tooltip("Enable traffic simulation and vehicle spawning.")]
+    public bool enableTraffic = true;
+
+    /// <summary>True if a VehiclePool exists and traffic simulation is explicitly enabled.</summary>
+    public static bool TrafficSimulationActive
+    {
+        get
+        {
+            var pool = FindAnyObjectByType<VehiclePool>();
+            return pool != null && pool.enableTraffic;
+        }
+    }
+
     [Header("Pool")]
     public AIRoadGraph roadGraph;
     /// <summary>
@@ -171,6 +185,13 @@ public class VehiclePool : MonoBehaviour
 
     void Start()
     {
+        if (!enableTraffic)
+        {
+            Debug.Log("[VehiclePool] Traffic disabled (enableTraffic = false). Zero vehicles spawned.");
+            WarmupComplete = true;
+            return;
+        }
+
         if (IsTrafficGraphDisabledByConfig())
         {
             if (!loggedTrafficDisabled)
@@ -195,7 +216,7 @@ public class VehiclePool : MonoBehaviour
 
     void Update()
     {
-        if (IsTrafficGraphDisabledByConfig())
+        if (!enableTraffic || IsTrafficGraphDisabledByConfig())
             return;
 
         if (roadGraph == null || roadGraph.NodeCount == 0)
@@ -276,15 +297,46 @@ public class VehiclePool : MonoBehaviour
     void ResolvePlayerBus()
     {
         var mission = MissionManager.Instance;
-        if (mission != null && mission.busController != null && mission.busController.gameObject.activeInHierarchy)
+        if (mission != null && mission.busController != null && mission.busController.gameObject != null && mission.busController.gameObject.activeInHierarchy)
         {
             playerBus = mission.busController.transform;
             return;
         }
 
-        if (playerBus != null) return;
+        if (playerBus != null && playerBus.gameObject != null && playerBus.gameObject.activeInHierarchy) return;
         var bus = FindAnyObjectByType<BusController>();
-        if (bus != null) playerBus = bus.transform;
+        if (bus != null && bus.gameObject.activeInHierarchy) playerBus = bus.transform;
+    }
+
+    Vector3 ResolveFocusPosition()
+    {
+        ResolvePlayerBus();
+        if (playerBus != null)
+            return playerBus.position;
+
+        var mission = MissionManager.Instance;
+        if (mission != null)
+        {
+            if (mission.busController != null && mission.busController.gameObject != null)
+                return mission.busController.transform.position;
+            if (mission.currentRoute != null && mission.currentRoute.pathPoints != null && mission.currentRoute.pathPoints.Length > 0)
+                return mission.currentRoute.pathPoints[0];
+        }
+
+        var depot = BusDepotManager.Instance;
+        if (depot != null)
+        {
+            if (depot.currentDepot != null)
+                return depot.currentDepot.transform.position;
+            if (depot.currentBay1Position != Vector3.zero)
+                return depot.currentBay1Position;
+        }
+
+        var mainCam = Camera.main;
+        if (mainCam != null)
+            return mainCam.transform.position;
+
+        return transform.position;
     }
 
     /// <summary>
@@ -296,33 +348,55 @@ public class VehiclePool : MonoBehaviour
     {
         if (playerBus == null || roadGraph == null || roadGraph.NodeCount == 0) return;
 
+        int activeCount = 0;
+        for (int i = 0; i < pooled.Count; i++)
+        {
+            if (pooled[i] != null && pooled[i].enabledByDensity)
+                activeCount++;
+        }
+        int targetActive = DensityTarget > 0 ? DensityTarget : minActiveVehicles;
+
         float radius = Mathf.Max(splineRadiusMeters, rehomeDistanceMeters);
         float radiusSqr = radius * radius;
         int moved = 0;
-        for (int i = 0; i < pooled.Count && moved < Mathf.Max(1, maxRehomesPerTick); i++)
+        int maxRehomes = Mathf.Max(1, maxRehomesPerTick);
+
+        for (int i = 0; i < pooled.Count && moved < maxRehomes; i++)
         {
             var pv = pooled[i];
             if (pv == null || pv.go == null || pv.full == null || pv.spline == null) continue;
             if (pv.tier != SimulationTier.Dormant) continue;
-            // Only vehicles the density curve currently wants are worth recycling;
-            // the rest are part of the pool that stays off the road.
-            if (!pv.enabledByDensity) continue;
 
             bool far = (pv.go.transform.position - playerBus.position).sqrMagnitude > radiusSqr;
-            // A dormant body that is still in the player's view must not be
-            // activated in place. Move it somewhere outside the camera cone first;
-            // the tier update can then safely switch it on.
             bool visible = IsPositionInView(pv.go.transform.position,
                 visibleDespawnDistanceMeters, offscreenSpawnFovPaddingDegrees);
-            if (!far && !visible) continue;
+
+            bool eligible = false;
+            if (pv.enabledByDensity && (far || visible))
+            {
+                eligible = true;
+            }
+            else if (!pv.enabledByDensity && (activeCount < targetActive || far))
+            {
+                eligible = true;
+            }
+
+            if (!eligible) continue;
 
             if (!TryRehomeVehicle(pv, true))
                 continue;
+
+            if (!pv.enabledByDensity && activeCount < targetActive)
+            {
+                pv.enabledByDensity = true;
+                activeCount++;
+            }
+
             moved++;
         }
 
         if (moved > 0 && logSpawnEvents)
-            Debug.Log($"[VehiclePool] Re-homed {moved} dormant vehicles near the bus.");
+            Debug.Log($"[VehiclePool] Re-homed {moved} dormant vehicles near the bus (active: {activeCount}/{targetActive}).");
     }
 
     bool TryRehomeVehicle(PooledVehicle pv, bool avoidPlayerView)
@@ -385,9 +459,10 @@ public class VehiclePool : MonoBehaviour
 
     void WarmPool()
     {
-        if (IsTrafficGraphDisabledByConfig())
+        if (!enableTraffic || IsTrafficGraphDisabledByConfig())
             return;
 
+        ResolvePlayerBus();
         if (roadGraph == null || roadGraph.NodeCount == 0)
             TryResolveRoadGraph();
 
@@ -398,6 +473,7 @@ public class VehiclePool : MonoBehaviour
             return;
         }
 
+        RefreshSpawnNodeCandidates();
         ApplyTrafficLaneWidth(roadGraph);
 
         int created = 0;
@@ -724,9 +800,10 @@ public class VehiclePool : MonoBehaviour
                 float distance = Vector3.Distance(playerBus.position, point);
                 float maxDistance = TrafficPerformancePolicy.DensitySpawnBandMeters;
                 if (distance < minSpawnDistanceFromPlayerMeters || distance > maxDistance) continue;
-                if (avoidPlayerView && IsPositionInView(point,
-                        Mathf.Max(hardDespawnDistanceMeters, visibleDespawnDistanceMeters),
-                        offscreenSpawnFovPaddingDegrees))
+                // Only avoid close-range pop-in right in the player's immediate windscreen.
+                // Traffic further out (80m-400m) can and should populate the road ahead,
+                // including oncoming traffic heading back towards the bus.
+                if (avoidPlayerView && distance < 80f && IsPositionInView(point, 80f, 0f))
                     continue;
 
                 // Bias the first half of the attempts towards links that lead
@@ -770,14 +847,16 @@ public class VehiclePool : MonoBehaviour
             return;
 
         ResolvePlayerBus();
-        Vector3 center = playerBus != null ? playerBus.position : transform.position;
+        Vector3 center = ResolveFocusPosition();
         float radius = Mathf.Max(splineRadiusMeters, rehomeDistanceMeters) + 80f;
         spawnNodeCandidates.Clear();
         roadGraph.CollectNodesWithin(center, radius, spawnNodeCandidates);
 
-        if (spawnNodeCandidates.Count > 1 && playerBus != null)
+        if (spawnNodeCandidates.Count > 1)
         {
-            Vector3 forward = ViewPriority.ResolveForward(playerBus);
+            Vector3 forward = playerBus != null
+                ? ViewPriority.ResolveForward(playerBus)
+                : (Camera.main != null ? Camera.main.transform.forward : transform.forward);
             spawnNodeCandidates.Sort((a, b) =>
                 ViewPriority.Score(center, forward, ViewPriority.DefaultFovDegrees,
                     roadGraph.GetNodePosition(a)).CompareTo(
@@ -860,7 +939,7 @@ public class VehiclePool : MonoBehaviour
         AIRoadGraph best = null;
         int bestNearestNode = -1;
         float bestSqr = float.MaxValue;
-        Vector3 origin = playerBus != null ? playerBus.position : transform.position;
+        Vector3 origin = ResolveFocusPosition();
 
         for (int i = 0; i < graphs.Length; i++)
         {
@@ -910,7 +989,7 @@ public class VehiclePool : MonoBehaviour
 
     void ApplyDensityNow()
     {
-        if (pooled.Count == 0) return;
+        if (!enableTraffic || pooled.Count == 0) return;
 
         int targetActive;
         if (forcedActiveCount >= 0)
@@ -1089,6 +1168,7 @@ public class VehiclePool : MonoBehaviour
 
     public void SetForcedActiveCount(int count)
     {
+        if (!enableTraffic) return;
         forcedActiveCount = Mathf.Clamp(count, -1, pooled.Count);
         ApplyDensityNow();
         UpdateSimulationTiers();
@@ -1394,7 +1474,7 @@ public class VehiclePool : MonoBehaviour
         if (spline != null) spline.enabled = tier == SimulationTier.Spline;
         if (rb != null)
         {
-            rb.isKinematic = tier != SimulationTier.FullAI;
+            rb.isKinematic = true;
             rb.interpolation = tier == SimulationTier.FullAI
                 ? RigidbodyInterpolation.Interpolate
                 : RigidbodyInterpolation.None;

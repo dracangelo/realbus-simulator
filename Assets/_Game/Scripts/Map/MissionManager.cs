@@ -190,6 +190,16 @@ public class MissionManager : MonoBehaviour
             spawnLon = city.spawnLon;
         }
 
+        if (busController != null && busController.TryGetComponent<Rigidbody>(out var initBody))
+        {
+            if (!initBody.isKinematic)
+            {
+                initBody.linearVelocity = Vector3.zero;
+                initBody.angularVelocity = Vector3.zero;
+            }
+            initBody.isKinematic = true;
+        }
+
         if (repositionBusOnStart) yield return WaitForRoadSurfaceIfAvailable();
 
         ApplyMissionConditions();
@@ -228,10 +238,17 @@ public class MissionManager : MonoBehaviour
                 }
             }
             var body = busController.GetComponent<Rigidbody>();
-            body.linearVelocity = Vector3.zero;
-            body.angularVelocity = Vector3.zero;
+            if (body != null)
+            {
+                if (!body.isKinematic)
+                {
+                    body.linearVelocity = Vector3.zero;
+                    body.angularVelocity = Vector3.zero;
+                }
+                body.isKinematic = true;
+            }
             MobileCameraController.EnsureExists().SetPreset(MobileCameraController.Instance.CurrentPreset);
-            Debug.Log($"MissionManager: Player spawned at {body.position}, heading {body.rotation.eulerAngles.y:F1} degrees.");
+            Debug.Log($"MissionManager: Player spawned at {(body != null ? body.position : busController.transform.position)}, heading {(body != null ? body.rotation.eulerAngles.y : busController.transform.eulerAngles.y):F1} degrees.");
         }
 
         // A depot that could not be placed (or a checkpoint resume, or a scene that
@@ -244,6 +261,13 @@ public class MissionManager : MonoBehaviour
         // wait for the overlay to hand the world over. Bounded by the overlay's own
         // ceiling, and a no-op when the scene is played without an overlay.
         yield return WorldReadyLoadingScreen.WaitUntilPlayable();
+
+        if (busController != null && busController.TryGetComponent<Rigidbody>(out var liveBody))
+        {
+            liveBody.isKinematic = false;
+            liveBody.linearVelocity = Vector3.zero;
+            liveBody.angularVelocity = Vector3.zero;
+        }
 
         Debug.Log("Mission starting...");
 

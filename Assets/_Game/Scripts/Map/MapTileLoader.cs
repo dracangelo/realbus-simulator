@@ -784,7 +784,13 @@ public class MapTileLoader : MonoBehaviour
         if (plane == null)
             return;
 
-        plane.SetActive(false);
+        // Keep the collider enabled so vehicles can never fall through the world,
+        // but disable the MeshRenderer so it doesn't z-fight with map tiles.
+        var mr = plane.GetComponent<MeshRenderer>();
+        if (mr != null)
+            mr.enabled = false;
+        else
+            plane.SetActive(false);
     }
 
     static Texture2D DecodeTile(byte[] bytes)

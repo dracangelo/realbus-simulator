@@ -280,6 +280,7 @@ public class RealismSystemsTests
         {
             var roadBuilder = roadGo.AddComponent<OSMRoadMeshBuilder>();
             var depotManager = depotGo.AddComponent<BusDepotManager>();
+            depotManager.spawnDepotTraffic = true;
             var bus = busGo.AddComponent<BusController>();
             Assert.IsTrue(depotManager.TrySpawnDepotAndResolveBay(DepotTestRoute(), new Vector3(100f, 0f, 100f), bus,
                 out var bayPos, out _, out var exitPos));
@@ -441,6 +442,7 @@ public class RealismSystemsTests
         {
             var roadBuilder = roadGo.AddComponent<OSMRoadMeshBuilder>();
             var depotManager = depotGo.AddComponent<BusDepotManager>();
+            depotManager.spawnDepotTraffic = true;
             var bus = busGo.AddComponent<BusController>();
             Assert.IsTrue(depotManager.TrySpawnDepotAndResolveBay(DepotTestRoute(), new Vector3(100f, 0f, 100f), bus,
                 out _, out _, out _));
@@ -504,6 +506,7 @@ public class RealismSystemsTests
         {
             var roadBuilder = roadGo.AddComponent<OSMRoadMeshBuilder>();
             var depotManager = depotGo.AddComponent<BusDepotManager>();
+            depotManager.spawnDepotTraffic = true;
             var bus = busGo.AddComponent<BusController>();
             Assert.IsTrue(depotManager.TrySpawnDepotAndResolveBay(DepotTestRoute(), new Vector3(100f, 0f, 100f), bus,
                 out _, out _, out _));

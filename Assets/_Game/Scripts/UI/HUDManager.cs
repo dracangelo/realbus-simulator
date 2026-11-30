@@ -268,7 +268,9 @@ public class HUDManager : MonoBehaviour
         progressFill.fillAmount = count > 1 ? Mathf.Clamp01(index / (float)(count - 1)) : 1f;
 
         PunctualityStatus status = ScheduleManager.Instance != null ? ScheduleManager.Instance.GetLiveStatus(index) : PunctualityStatus.OnTime;
-        scheduleText.text = StatusIcon(status) + " " + StatusLabel(status).ToUpperInvariant();
+        string icon = StatusIcon(status);
+        if (icon == "✓") icon = "•";
+        scheduleText.text = icon + " " + StatusLabel(status).ToUpperInvariant();
         schedulePill.color = UITheme.WithAlpha(StatusColor(status), 0.9f);
         if (renderedStopCount != count) { BuildStopMarkers(count); renderedStopCount = count; }
     }

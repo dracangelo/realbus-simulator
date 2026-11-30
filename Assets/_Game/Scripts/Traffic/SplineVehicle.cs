@@ -229,6 +229,8 @@ public class SplineVehicle : MonoBehaviour
         float along = frame.IsValid ? frame.AlongOf(transform.position) : 1f;
         float lookahead = Mathf.Clamp(speedKmh / 3.6f * 1.1f, 4f, 12f);
         Vector3 target = laneA + laneDir * Mathf.Min(laneLength, along * laneLength + lookahead);
+        float targetY = frame.IsValid ? Mathf.Lerp(laneA.y, laneB.y, along) : nodeA.y;
+        target.y = targetY;
 
         junctionTurnGraceTimer = Mathf.Max(0f, junctionTurnGraceTimer - dt);
         Vector3 right = Vector3.Cross(Vector3.up, segment);
@@ -242,6 +244,7 @@ public class SplineVehicle : MonoBehaviour
         // never paved, and a low-detail car must not be the one seen driving across it.
         transform.position = RailToDrawnAsphalt(transform.position, bodyHalfWidth, dt);
         target -= right * Vector3.Dot(transform.position - laneA, right) * AIVehicleController.LaneCenteringGain;
+        target.y = targetY;
 
         Vector3 to = laneB - transform.position;
         to.y = 0f;
@@ -302,13 +305,34 @@ public class SplineVehicle : MonoBehaviour
 
         float speedMs = speedKmh / 3.6f;
         Vector3 nextPos = Vector3.MoveTowards(transform.position, target, speedMs * dt);
+        nextPos.y = Mathf.MoveTowards(transform.position.y, targetY, 6f * dt);
         transform.position = nextPos;
+
+        // Post-movement road clamp: MoveTowards can carry a body onto the verge.
+        // Snap it back onto the drawn tarmac every frame.
+        if (TrafficLane.RuntimeSurface != null && !TrafficLane.RuntimeSurface.IsEmpty)
+        {
+            Vector3 afterMove = transform.position;
+            Vector3 clamped = TrafficLane.ClampToSurface(TrafficLane.RuntimeSurface, afterMove, bodyHalfWidth);
+            if ((clamped - afterMove).sqrMagnitude > .0001f)
+            {
+                clamped.y = targetY;
+                transform.position = clamped;
+            }
+        }
+
+        var splineRb = GetComponent<Rigidbody>();
+        if (splineRb != null && splineRb.isKinematic)
+            splineRb.position = transform.position;
+
         UpdateStuckRecovery(dt);
 
         if (dir.sqrMagnitude > 0.001f)
         {
             Quaternion look = Quaternion.LookRotation(dir, Vector3.up);
             transform.rotation = Quaternion.Slerp(transform.rotation, look, turnRate * dt);
+            if (splineRb != null && splineRb.isKinematic)
+                splineRb.rotation = transform.rotation;
         }
 
         if (dist <= 3.5f)

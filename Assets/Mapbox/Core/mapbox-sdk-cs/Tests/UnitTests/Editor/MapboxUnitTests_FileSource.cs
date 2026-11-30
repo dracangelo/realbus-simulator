@@ -1,4 +1,4 @@
-﻿//-----------------------------------------------------------------------
+//-----------------------------------------------------------------------
 // <copyright file="FileSourceTest.cs" company="Mapbox">
 //     Copyright (c) 2016 Mapbox. All rights reserved.
 // </copyright>
@@ -135,8 +135,7 @@ namespace Mapbox.MapboxSdkCs.UnitTest
 #if UNITY_ANDROID || UNITY_IOS
 					UnityEngine.Debug.LogWarning("test 'RequestCancel' not run");
 					return;
-#endif
-
+#else
 					Assert.IsTrue(res.HasError);
 
 #if UNITY_5_6_OR_NEWER
@@ -146,6 +145,7 @@ namespace Mapbox.MapboxSdkCs.UnitTest
 					WebException wex = res.Exceptions[0] as WebException;
 					Assert.IsNotNull(wex);
 					Assert.AreEqual(wex.Status, WebExceptionStatus.RequestCanceled);
+#endif
 #endif
 				},
 				_timeout

@@ -76,6 +76,29 @@ public static class SceneryLodBuilder
         return true;
     }
 
+    /// <summary>
+    /// Assigns a real asset material to the generated LOD1/LOD2 proxies. The
+    /// proxy materials created by <see cref="Attach"/> are runtime objects with
+    /// <see cref="HideFlags.DontSave"/>, so saving the containing object as a
+    /// prefab serialises a null reference and the proxies render nothing at
+    /// distance. Importers that save generated prefabs call this with a material
+    /// asset after the LOD group is attached.
+    /// </summary>
+    public static void AssignProxyMaterials(GameObject root, Material material)
+    {
+        if (root == null || material == null) return;
+        foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>(true))
+        {
+            if (renderer == null) continue;
+            string name = renderer.gameObject.name;
+            if (name != "LOD1" && name != "LOD2") continue;
+            // Replace, do not fill: at import time the proxies still hold the
+            // runtime DontSave material, so a null-only check would leave the
+            // reference that the prefab save then drops.
+            renderer.sharedMaterial = material;
+        }
+    }
+
     static MeshRenderer CreateProxy(Transform parent, string name, Material material, Color tint, bool castShadows)
     {
         var child = new GameObject(name);

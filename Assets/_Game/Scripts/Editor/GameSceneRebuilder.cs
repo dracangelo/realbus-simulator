@@ -126,6 +126,11 @@ public static class GameSceneRebuilder
         roads.roadYOffset = 0.25f;
         roads.maxColliderSegmentLength = 40f;
 
+        // Convert OSM road data to AI road graph for traffic and grade lookup.
+        var trafficBridge = root.AddComponent<RoadTrafficBridge>();
+
+        var graphFinder = root.AddComponent<RoadGraphFinder>();
+
         var buildings = root.AddComponent<OSMBuildingMeshBuilder>();
         buildings.streamAroundVehicle = true;
         buildings.buildingLoadDistance = 650f;

@@ -65,6 +65,8 @@ public static class ImportedModelTextureBinder
                     copy.shader = BuiltInShaders.Lit;
 
                 string materialPath = $"{materialFolder}/{stem}_{index++}.mat";
+                string matName = Path.GetFileNameWithoutExtension(materialPath);
+                copy.name = matName;
                 Material saved = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
                 if (saved == null)
                 {
@@ -74,6 +76,7 @@ public static class ImportedModelTextureBinder
                 else
                 {
                     EditorUtility.CopySerialized(copy, saved);
+                    saved.name = matName;
                     UnityEngine.Object.DestroyImmediate(copy);
                     EditorUtility.SetDirty(saved);
                 }

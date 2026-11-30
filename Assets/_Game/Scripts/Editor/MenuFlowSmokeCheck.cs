@@ -74,8 +74,7 @@ public static class MenuFlowSmokeCheck
             GameState state = GameState.Instance;
             if (loader == null)
             {
-                SceneLoader[] found = Object.FindObjectsByType<SceneLoader>(
-                    FindObjectsInactive.Include, FindObjectsSortMode.None);
+                SceneLoader[] found = Object.FindObjectsByType<SceneLoader>(FindObjectsInactive.Include);
                 if (found.Length > 0)
                 {
                     var names = new System.Text.StringBuilder();

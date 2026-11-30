@@ -27,6 +27,10 @@ using UnityEngine;
 /// </summary>
 public class DepotTrafficSpawner : MonoBehaviour
 {
+    [Header("Master Control")]
+    [Tooltip("Enable yard traffic.")]
+    public bool enableTraffic = true;
+
     [Header("Traffic")]
     [Tooltip("How many yard vehicles to place. One starts on the street, the rest inside the yard.")]
     public int vehiclesToSpawn = 2;
@@ -92,6 +96,13 @@ public class DepotTrafficSpawner : MonoBehaviour
     public void Init(Transform yardTransform, IList<Vector3[]> lanes, Vector3 kerbWorld, Vector2 halfExtents,
         BusController bus, float groundY)
     {
+        if (!enableTraffic)
+        {
+            Debug.Log("[DepotTrafficSpawner] Depot traffic disabled (enableTraffic = false).");
+            enabled = false;
+            return;
+        }
+
         yard = yardTransform;
         playerBus = bus;
         yardHalfExtents = halfExtents;
@@ -334,7 +345,7 @@ public class DepotTrafficSpawner : MonoBehaviour
 
     void Update()
     {
-        if (!initialized || vehicles.Count == 0) return;
+        if (!enableTraffic || !initialized || vehicles.Count == 0) return;
         bool busInYard = IsInsideYard(PlayerBusPosition(), 3f);
         HoldingStreetTraffic = holdWhilePlayerBusInYard && busInYard;
 

@@ -243,10 +243,14 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
         }
 
         if (buildingsParent != null)
+        {
+            FloatingOriginManager.Unregister(buildingsParent.transform);
             Destroy(buildingsParent);
+        }
 
         buildingsParent = new GameObject("OSM_Buildings");
         buildingsParent.transform.position = Vector3.zero;
+        FloatingOriginManager.Register(buildingsParent.transform);
         buildingBuckets.Clear();
         recordsById.Clear();
         activeBuildings.Clear();

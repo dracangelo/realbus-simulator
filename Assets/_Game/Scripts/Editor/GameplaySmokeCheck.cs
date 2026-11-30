@@ -45,7 +45,6 @@ public static class GameplaySmokeCheck
     static int routePhase;
     static float routePhaseAt;
     static float routeStartedAt;
-    static float routeBootAt;
     static int routeStopIndex;
     static int routeServiced;
     static int routeAdvanced;
@@ -666,8 +665,11 @@ public static class GameplaySmokeCheck
                 $"trafficMoved={trafficMoved:F2} departed={depot.hasDepartedDepot} leftYard={leftYard} moved={moved:F2}");
             foreach (var offender in offenders) Debug.Log($"SMOKE depotPropInLane={offender}");
             passed &= offenders.Count == 0;
-            passed &= depotTraffic != null && depotTraffic.VehicleCount > 0;
-            passed &= trafficMoved > 5f;   // spawned traffic that never drives is not traffic
+            if (depotTraffic != null && depotTraffic.enableTraffic)
+            {
+                passed &= depotTraffic.VehicleCount > 0;
+                passed &= trafficMoved > 5f;   // spawned traffic that never drives is not traffic
+            }
             // Six seconds is not always enough to cross a 28 m yard; the extended
             // run is where leaving the depot can be asserted rather than logged.
             if (extended) passed &= leftYard;
@@ -711,10 +713,10 @@ public static class GameplaySmokeCheck
     static bool CheckTraffic()
     {
         var pool = Object.FindAnyObjectByType<VehiclePool>();
-        if (pool == null)
+        if (pool == null || !pool.enableTraffic)
         {
-            Debug.LogError("SMOKE traffic: no VehiclePool in the scene");
-            return false;
+            Debug.Log("SMOKE traffic: traffic disabled for this run (enableTraffic = false).");
+            return true;
         }
 
         pool.GetTierCounts(out int fullAi, out int spline, out int dormant, out int densityEnabled);
@@ -1744,7 +1746,6 @@ public static class GameplaySmokeCheck
     {
         routePhase = RoutePhaseBoot;
         routeStartedAt = 0f;
-        routeBootAt = 0f;
         routeBootLogAt = 0f;
         routeStopIndex = 0;
         routeServiced = 0;

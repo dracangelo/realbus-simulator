@@ -23,8 +23,10 @@ public class FloatingOriginManager : MonoBehaviour
     public Transform trackedObject;
 
     [Header("Settings")]
+    [Tooltip("Enable or disable floating origin shifts. City-scale maps (<20km) should leave this false to avoid world tearing.")]
+    public bool enableFloatingOrigin = false;
     [Tooltip("Recentre when the tracked object is farther than this from the origin (2–3 km spec).")]
-    [Min(0f)] public float shiftThresholdMeters = 2500f;
+    [Min(0f)] public float shiftThresholdMeters = 50000f;
     [Tooltip("Minimum seconds between origin shifts.")]
     [Min(0f)] public float minSecondsBetweenShifts = 5f;
 
@@ -73,6 +75,8 @@ public class FloatingOriginManager : MonoBehaviour
 
     void Update()
     {
+        if (!enableFloatingOrigin) return;
+
         if (trackedObject == null)
         {
             var bus = MissionManager.Instance != null ? MissionManager.Instance.busController : null;
@@ -127,6 +131,20 @@ public class FloatingOriginManager : MonoBehaviour
             else
                 registration.transform.position = newPosition;
         }
+
+        // The tracked object itself must also be shifted so it stays near (0, 0, 0),
+        // preventing repeated shifts in an infinite loop.
+        if (trackedObject.TryGetComponent<Rigidbody>(out var busRb))
+        {
+            busRb.position -= shift;
+            trackedObject.position -= shift;
+        }
+        else
+        {
+            trackedObject.position -= shift;
+        }
+
+        Physics.SyncTransforms();
 
         var origin = ResolveOrigin();
         if (origin != null)
