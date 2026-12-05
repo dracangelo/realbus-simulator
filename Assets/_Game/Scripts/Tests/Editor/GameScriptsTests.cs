@@ -1950,6 +1950,104 @@ public class GameScriptsTests
         Assert.That(saved.missionHistory[0].cityCode, Is.EqualTo("NBO"));
     }
 
+    [Test]
+    public void SaveManager_MigratesVersionOnePayloadAndFillsMissingCollections()
+    {
+        var legacy = new SaveData
+        {
+            saveVersion = 1,
+            playerXP = 125,
+            unlockedCities = null,
+            activeUpgrades = null,
+            selectedCityCode = null,
+            economy = null,
+            vehicleState = new VehiclePersistentState { axleTyreWearNormalized = null },
+            lastMissionSettlement = null
+        };
+
+        bool migrated = SaveManager.TryMigrateSaveData(legacy, out bool changed);
+
+        Assert.That(migrated, Is.True);
+        Assert.That(changed, Is.True);
+        Assert.That(legacy.saveVersion, Is.EqualTo(SaveManager.CurrentSaveVersion));
+        Assert.That(legacy.playerXP, Is.EqualTo(125));
+        Assert.That(legacy.unlockedCities, Is.Empty);
+        Assert.That(legacy.activeUpgrades, Is.Empty);
+        Assert.That(legacy.selectedCityCode, Is.Empty);
+        Assert.That(legacy.economy, Is.Not.Null);
+        Assert.That(legacy.vehicleState.axleTyreWearNormalized, Has.Length.EqualTo(3));
+        Assert.That(legacy.lastMissionSettlement, Is.Not.Null);
+    }
+
+    [Test]
+    public void SaveManager_RejectsFutureSaveVersionWithoutChangingIt()
+    {
+        var future = new SaveData { saveVersion = SaveManager.CurrentSaveVersion + 1 };
+
+        bool migrated = SaveManager.TryMigrateSaveData(future, out bool changed);
+
+        Assert.That(migrated, Is.False);
+        Assert.That(changed, Is.False);
+        Assert.That(future.saveVersion, Is.EqualTo(SaveManager.CurrentSaveVersion + 1));
+    }
+
+    [Test]
+    public void SaveManager_RecoversPreviousJournalSlotWhenNewestSlotIsDamaged()
+    {
+        var saveManager = CreateComponent<SaveManager>("SaveManager");
+        SetSingleton(saveManager);
+        var write = typeof(SaveManager).GetMethod("WriteLocalBackup", BindingFlags.Instance | BindingFlags.NonPublic);
+        var load = typeof(SaveManager).GetMethod("LoadLocalBackup", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.That(write, Is.Not.Null);
+        Assert.That(load, Is.Not.Null);
+
+        write.Invoke(saveManager, new object[] { new SaveData { playerXP = 110 } });
+        write.Invoke(saveManager, new object[] { new SaveData { playerXP = 220 } });
+
+        // The second commit is sequence 2 and occupies slot 0. Damage only its
+        // checksum; the intact sequence 1 in slot 1 must remain loadable.
+        PlayerPrefs.SetString(SaveManager.LocalSaveSlot0PrefsKey,
+            "{\"formatVersion\":1,\"sequence\":2,\"checksum\":\"damaged\",\"payload\":\"{}\"}");
+        PlayerPrefs.SetString(SaveManager.LocalSavePrefsKey, string.Empty);
+
+        var recovered = load.Invoke(saveManager, null) as SaveData;
+
+        Assert.That(recovered, Is.Not.Null);
+        Assert.That(recovered.playerXP, Is.EqualTo(110));
+    }
+
+    [Test]
+    public void BusController_InfersWheelRolesFromNamesAndAxlePositions()
+    {
+        var bus = new GameObject("WheelFallbackBus");
+        CreateWheel(bus.transform, "OuterRight", new Vector3(1f, 0f, -3f));
+        CreateWheel(bus.transform, "FrontLeft", new Vector3(-1f, 0f, 3f));
+        CreateWheel(bus.transform, "MiddleRight", new Vector3(1f, 0f, -1f));
+        CreateWheel(bus.transform, "OuterLeft", new Vector3(-1f, 0f, -3f));
+        CreateWheel(bus.transform, "FrontRight", new Vector3(1f, 0f, 3f));
+        CreateWheel(bus.transform, "MiddleLeft", new Vector3(-1f, 0f, -1f));
+
+        BusController controller = bus.AddComponent<BusController>();
+        typeof(BusController).GetMethod("RepairWheelReferences", BindingFlags.Instance | BindingFlags.NonPublic)
+            .Invoke(controller, null);
+
+        Assert.That(controller.steerWheels, Has.Length.EqualTo(2));
+        Assert.That(controller.steerWheels, Has.All.Matches<WheelCollider>(w => w.transform.localPosition.z > 0f));
+        Assert.That(controller.driveWheels, Has.Length.EqualTo(4));
+        Assert.That(controller.driveWheels, Has.All.Matches<WheelCollider>(w => w.transform.localPosition.z < 0f));
+        Assert.That(controller.rearWheels, Has.Length.EqualTo(4));
+        Assert.That(controller.allWheels[0].transform.localPosition.z, Is.GreaterThan(0f));
+        Assert.That(controller.allWheels[1].transform.localPosition.z, Is.GreaterThan(0f));
+    }
+
+    static WheelCollider CreateWheel(Transform parent, string name, Vector3 localPosition)
+    {
+        var wheel = new GameObject(name);
+        wheel.transform.SetParent(parent, false);
+        wheel.transform.localPosition = localPosition;
+        return wheel.AddComponent<WheelCollider>();
+    }
+
     private static T CreateComponent<T>(string name) where T : Component
     {
         var gameObject = new GameObject(name);

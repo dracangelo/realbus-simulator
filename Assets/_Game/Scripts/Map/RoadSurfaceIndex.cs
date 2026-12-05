@@ -122,6 +122,28 @@ public sealed class RoadSurfaceIndex
         return false;
     }
 
+    /// <summary>
+    /// True when a point has at least <paramref name="inset"/> metres of asphalt
+    /// around it. Traffic uses this to reserve room for the body, rather than
+    /// accepting a centre point on the painted edge and letting half the vehicle
+    /// hang over the kerb.
+    /// </summary>
+    public bool ContainsWithInset(Vector3 point, float inset)
+    {
+        point.y = 0f;
+        inset = Mathf.Max(0f, inset);
+        Vector3 search = Vector3.one * Mathf.Max(1f, inset);
+        foreach (var segment in Nearby(point - search, point + search))
+        {
+            float usableHalfWidth = segment.halfWidth - inset;
+            if (usableHalfWidth < 0f) continue;
+            if ((point - RoadSpawnResolver.ProjectOnSegment(point, segment.a, segment.b)).sqrMagnitude <=
+                usableHalfWidth * usableHalfWidth)
+                return true;
+        }
+        return false;
+    }
+
     public bool OverlapsFootprint(IList<Vector3> polygon, float clearance = .5f, long excludeWay = long.MinValue)
     {
         if (polygon == null || polygon.Count < 3) return false;

@@ -4,6 +4,9 @@ using UnityEngine;
 [RequireComponent(typeof(AIVehicleController), typeof(SplineVehicle))]
 public class ScheduledTrafficTier : MonoBehaviour
 {
+    static BusController cachedPlayerBus;
+    static float nextPlayerSceneLookupTime;
+
     AIVehicleController full;
     SplineVehicle spline;
     Rigidbody body;
@@ -47,13 +50,7 @@ public class ScheduledTrafficTier : MonoBehaviour
         nextUpdate = Time.time + 0.2f;
         if (player == null)
         {
-            // Prefer the mission's bus: it is the body the player actually drives,
-            // and it stays valid after a runtime prefab swap. FindAnyObjectByType
-            // can return a stale scene bus that SceneBootstrap disabled.
-            var mission = MissionManager.Instance;
-            var bus = mission != null ? mission.busController : null;
-            if (bus == null) bus = FindAnyObjectByType<BusController>();
-            if (bus != null) player = bus.transform;
+            player = ResolvePlayerTransform();
         }
         if (player == null) return;
         float distance = Vector3.Distance(player.position, transform.position);
@@ -89,5 +86,27 @@ public class ScheduledTrafficTier : MonoBehaviour
             }
             spline.enabled = true;
         }
+    }
+
+    static Transform ResolvePlayerTransform()
+    {
+        if (cachedPlayerBus != null && cachedPlayerBus.isActiveAndEnabled)
+            return cachedPlayerBus.transform;
+        cachedPlayerBus = null;
+
+        // All scheduled vehicles share this cache, so a missing player bus causes
+        // one scene lookup per retry interval rather than one lookup per vehicle.
+        var mission = MissionManager.Instance;
+        var bus = mission != null ? mission.busController : null;
+        if (bus == null || !bus.isActiveAndEnabled)
+        {
+            if (Time.unscaledTime < nextPlayerSceneLookupTime) return null;
+            nextPlayerSceneLookupTime = Time.unscaledTime + .5f;
+            bus = FindAnyObjectByType<BusController>();
+        }
+
+        if (bus == null || !bus.isActiveAndEnabled) return null;
+        cachedPlayerBus = bus;
+        return cachedPlayerBus.transform;
     }
 }

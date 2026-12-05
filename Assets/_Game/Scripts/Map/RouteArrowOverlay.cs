@@ -53,6 +53,7 @@ public class RouteArrowOverlay : MonoBehaviour
     readonly List<Vector3> cachedPath = new List<Vector3>(256);
     int  lastPathVersion = -1;
     bool overlayReady;
+    float nextBusLookupTime;
 
     static readonly int PropColor    = Shader.PropertyToID("_Color");
     static readonly int PropEmission = Shader.PropertyToID("_EmissionColor");
@@ -123,7 +124,11 @@ public class RouteArrowOverlay : MonoBehaviour
     {
         if (mission == null) mission = MissionManager.Instance;
         if (bus == null && mission != null && mission.busController != null) bus = mission.busController;
-        if (bus == null) bus = FindAnyObjectByType<BusController>();
+        if (bus == null && Time.unscaledTime >= nextBusLookupTime)
+        {
+            nextBusLookupTime = Time.unscaledTime + .5f;
+            bus = FindAnyObjectByType<BusController>();
+        }
         if (bus == null) return false;
         if (pool == null || beacon.root == null) BuildPool();
         overlayReady = true;
@@ -166,7 +171,11 @@ public class RouteArrowOverlay : MonoBehaviour
         // player in another.
         if (mission != null && mission.busController != null)
             bus = mission.busController;
-        if (bus == null) bus = FindAnyObjectByType<BusController>();
+        if (bus == null && Time.unscaledTime >= nextBusLookupTime)
+        {
+            nextBusLookupTime = Time.unscaledTime + .5f;
+            bus = FindAnyObjectByType<BusController>();
+        }
         if (bus == null || mission == null) { HideAll(); if (beacon.root != null) beacon.root.SetActive(false); return; }
 
         // No active route (menu, free drive, finished route): the markers belong to

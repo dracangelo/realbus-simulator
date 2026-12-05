@@ -4,6 +4,39 @@ using UnityEngine;
 public class TrafficPerformanceTests
 {
     [Test]
+    public void ActiveVehicleTargetTracksTheDailyCurveWithinTheBudget()
+    {
+        int quiet = TrafficPerformancePolicy.ActiveVehicleTarget(
+            120, RealismRules.DailyTrafficVolume(3f * 60f), 12,
+            TrafficPerformancePolicy.MinActiveFraction, TrafficPerformancePolicy.MaxActiveFraction);
+        int daytime = TrafficPerformancePolicy.ActiveVehicleTarget(
+            120, RealismRules.DailyTrafficVolume(12f * 60f), 12,
+            TrafficPerformancePolicy.MinActiveFraction, TrafficPerformancePolicy.MaxActiveFraction);
+        int rush = TrafficPerformancePolicy.ActiveVehicleTarget(
+            120, RealismRules.DailyTrafficVolume(7.5f * 60f), 12,
+            TrafficPerformancePolicy.MinActiveFraction, TrafficPerformancePolicy.MaxActiveFraction);
+
+        Assert.That(quiet, Is.LessThan(daytime), "night traffic should be visibly lighter than midday");
+        Assert.That(daytime, Is.LessThan(rush), "rush-hour traffic should be visibly denser than midday");
+        Assert.That(quiet, Is.GreaterThanOrEqualTo(12), "quiet hours retain a small traffic floor");
+        Assert.That(rush, Is.EqualTo(74), "rush hour stays within the 62% cap of a 120-car pool");
+    }
+
+    [Test]
+    public void RoadSurfaceInsetReservesRoomForTheWholeVehicle()
+    {
+        var roads = new RoadSurfaceIndex();
+        roads.Add(Vector3.zero, Vector3.forward * 20f, 6f, 1);
+
+        Assert.That(roads.ContainsWithInset(new Vector3(1.5f, 0f, 10f), 1f), Is.True,
+            "the full body still fits when its centre is 1.5 m from the road centre");
+        Assert.That(roads.ContainsWithInset(new Vector3(2.1f, 0f, 10f), 1f), Is.False,
+            "the body must be rejected when its centre leaves less than the requested road margin");
+        Assert.That(roads.ContainsWithInset(new Vector3(0f, 0f, 10f), 3.1f), Is.False,
+            "a vehicle wider than the road cannot be treated as safely on asphalt");
+    }
+
+    [Test]
     public void ActiveFleetStaysWellBelowThePoolAtEveryHour()
     {
         Assert.That(TrafficPerformancePolicy.MinActiveFraction, Is.LessThan(TrafficPerformancePolicy.MaxActiveFraction));

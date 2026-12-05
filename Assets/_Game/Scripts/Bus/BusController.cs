@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
+using System.Collections.Generic;
 
 [RequireComponent(typeof(Rigidbody))]
 [RequireComponent(typeof(TrafficParticipant))]
@@ -207,13 +208,130 @@ public class BusController : MonoBehaviour
     void RepairWheelReferences()
     {
         WheelCollider[] discovered = GetComponentsInChildren<WheelCollider>(true);
+        if (discovered.Length == 0) return;
+
+        SortWheelsByAxle(discovered);
         if (CountWheels(allWheels) == 0) allWheels = discovered;
-        if (CountWheels(steerWheels) == 0 && discovered.Length >= 2)
-            steerWheels = new[] { discovered[0], discovered[1] };
-        if (CountWheels(driveWheels) == 0 && discovered.Length >= 2)
-            driveWheels = new[] { discovered[discovered.Length - 2], discovered[discovered.Length - 1] };
-        if (CountWheels(rearWheels) == 0)
-            rearWheels = driveWheels;
+
+        WheelCollider[] frontAxle = SelectAxle(discovered, front: true);
+        WheelCollider[] rearAxles = SelectAxle(discovered, front: false);
+
+        if (CountWheels(steerWheels) < 2)
+        {
+            WheelCollider[] labelled = SelectNamedWheels(discovered, "steer");
+            if (labelled.Length < 2) labelled = SelectNamedWheels(discovered, "front");
+            steerWheels = labelled.Length >= 2 ? labelled : frontAxle;
+        }
+
+        if (CountWheels(driveWheels) < 2)
+        {
+            WheelCollider[] labelled = SelectNamedWheels(discovered, "drive", "powered");
+            driveWheels = labelled.Length >= 2 ? labelled :
+                (rearAxles.Length >= 2 ? rearAxles : discovered);
+        }
+
+        if (CountWheels(rearWheels) < 2)
+        {
+            WheelCollider[] labelled = SelectNamedWheels(discovered, "rear");
+            rearWheels = labelled.Length >= 2 ? labelled :
+                (rearAxles.Length >= 2 ? rearAxles : driveWheels);
+        }
+    }
+
+    /// <summary>
+    /// Wheel order in imported hierarchies is not a role contract. Keep the axle
+    /// pairs adjacent for anti-roll setup, ordered from front to rear and then
+    /// across the bus. Role fallback below uses names first and root-space position
+    /// second, so a different FBX child order cannot steer or drive the wrong axle.
+    /// </summary>
+    void SortWheelsByAxle(WheelCollider[] wheels)
+    {
+        System.Array.Sort(wheels, (left, right) =>
+        {
+            if (left == null) return right == null ? 0 : 1;
+            if (right == null) return -1;
+            Vector3 a = transform.InverseTransformPoint(left.transform.position);
+            Vector3 b = transform.InverseTransformPoint(right.transform.position);
+            int axleA = Mathf.RoundToInt(a.z / .5f);
+            int axleB = Mathf.RoundToInt(b.z / .5f);
+            if (axleA != axleB) return axleB.CompareTo(axleA);
+            return a.x.CompareTo(b.x);
+        });
+    }
+
+    WheelCollider[] SelectAxle(WheelCollider[] wheels, bool front)
+    {
+        float frontmost = float.NegativeInfinity;
+        float rearmost = float.PositiveInfinity;
+        for (int i = 0; i < wheels.Length; i++)
+        {
+            if (wheels[i] == null) continue;
+            float z = transform.InverseTransformPoint(wheels[i].transform.position).z;
+            frontmost = Mathf.Max(frontmost, z);
+            rearmost = Mathf.Min(rearmost, z);
+        }
+
+        if (float.IsInfinity(frontmost) || float.IsInfinity(rearmost))
+            return System.Array.Empty<WheelCollider>();
+
+        var selected = new List<WheelCollider>();
+        for (int i = 0; i < wheels.Length; i++)
+        {
+            WheelCollider wheel = wheels[i];
+            if (wheel == null) continue;
+            float z = transform.InverseTransformPoint(wheel.transform.position).z;
+            if (front ? frontmost - z <= .35f : frontmost - z > .35f)
+                selected.Add(wheel);
+        }
+
+        // A front fallback is the foremost axle; the rear fallback is every axle
+        // behind it, which covers common six-wheel bus layouts as well as four-wheel
+        // imports. If all colliders occupy one axle, leave it intact as the fallback.
+        if (!front && selected.Count < 2)
+        {
+            selected.Clear();
+            for (int i = 0; i < wheels.Length; i++)
+            {
+                WheelCollider wheel = wheels[i];
+                if (wheel == null) continue;
+                float z = transform.InverseTransformPoint(wheel.transform.position).z;
+                if (z - rearmost <= .35f) selected.Add(wheel);
+            }
+        }
+
+        if (selected.Count < 2 && wheels.Length >= 2)
+        {
+            selected.Clear();
+            if (front)
+            {
+                selected.Add(wheels[0]);
+                selected.Add(wheels[1]);
+            }
+            else
+            {
+                selected.Add(wheels[wheels.Length - 2]);
+                selected.Add(wheels[wheels.Length - 1]);
+            }
+        }
+        return selected.ToArray();
+    }
+
+    static WheelCollider[] SelectNamedWheels(WheelCollider[] wheels, params string[] tokens)
+    {
+        var selected = new List<WheelCollider>();
+        for (int i = 0; i < wheels.Length; i++)
+        {
+            WheelCollider wheel = wheels[i];
+            if (wheel == null) continue;
+            string name = wheel.name;
+            for (int token = 0; token < tokens.Length; token++)
+            {
+                if (name.IndexOf(tokens[token], System.StringComparison.OrdinalIgnoreCase) < 0) continue;
+                selected.Add(wheel);
+                break;
+            }
+        }
+        return selected.ToArray();
     }
 
     void OnDestroy()

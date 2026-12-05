@@ -29,6 +29,10 @@ public class Phase7MenuController : MonoBehaviour
     int contentRouteIndex;
     CityDefinition pendingMapCity;
     bool paused;
+    BusController sceneBus;
+    MainMenuUI sceneMenu;
+    bool hasGameplayMenu;
+    float nextBusLookupTime;
 
     // Tabs inside settings
     readonly List<GameObject> settingsCategoryPages = new List<GameObject>();
@@ -66,6 +70,10 @@ public class Phase7MenuController : MonoBehaviour
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
         Resume();
+        sceneBus = null;
+        sceneMenu = null;
+        hasGameplayMenu = false;
+        nextBusLookupTime = 0f;
         StopAllCoroutines();
         StartCoroutine(BuildWhenReady());
     }
@@ -74,7 +82,9 @@ public class Phase7MenuController : MonoBehaviour
     {
         for (int i = 0; i < 120; i++)
         {
-            if (FindAnyObjectByType<MainMenuUI>() != null || FindAnyObjectByType<BusController>() != null) break;
+            sceneMenu = FindAnyObjectByType<MainMenuUI>();
+            sceneBus = FindAnyObjectByType<BusController>();
+            if (sceneMenu != null || sceneBus != null) break;
             yield return null;
         }
         BuildForScene();
@@ -82,7 +92,17 @@ public class Phase7MenuController : MonoBehaviour
 
     void Update()
     {
-        if (FindAnyObjectByType<BusController>() == null) return;
+        // SceneBootstrap can replace its preview bus after this persistent menu
+        // binds. Retry at a low cadence when no live bus is cached instead of
+        // scanning the scene on every rendered frame.
+        if (sceneBus == null && Time.unscaledTime >= nextBusLookupTime)
+        {
+            nextBusLookupTime = Time.unscaledTime + .5f;
+            sceneBus = FindAnyObjectByType<BusController>();
+            if (sceneBus != null && !hasGameplayMenu)
+                BuildForScene();
+        }
+        if (sceneBus == null) return;
         var keyboard = UnityEngine.InputSystem.Keyboard.current;
         if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
             TogglePause();
@@ -93,8 +113,11 @@ public class Phase7MenuController : MonoBehaviour
         UnsubscribeContentDownloader();
         if (canvas != null) Destroy(canvas.gameObject);
         canvas = CreateCanvas();
-        bool mainMenu = FindAnyObjectByType<MainMenuUI>() != null;
-        bool gameplay = FindAnyObjectByType<BusController>() != null;
+        sceneMenu = sceneMenu != null ? sceneMenu : FindAnyObjectByType<MainMenuUI>();
+        sceneBus = sceneBus != null ? sceneBus : FindAnyObjectByType<BusController>();
+        bool mainMenu = sceneMenu != null;
+        bool gameplay = sceneBus != null;
+        hasGameplayMenu = gameplay;
 
         if (mainMenu)
         {

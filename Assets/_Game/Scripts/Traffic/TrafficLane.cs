@@ -483,7 +483,11 @@ public static class TrafficLane
         float searchRadius = 20f, float margin = .2f)
     {
         if (roads == null || roads.IsEmpty) return position;
-        if (roads.Contains(position, .05f)) return position;
+        // Keep the complete body on the asphalt. Checking only the centre point
+        // lets the wheels and body overhang a road edge, which reads as traffic
+        // driving on the kerb on narrow streets.
+        if (roads.ContainsWithInset(position, Mathf.Max(0f, bodyHalfWidth) + Mathf.Max(0f, margin)))
+            return position;
 
         if (!roads.TryGetNearestSurface(position, Mathf.Max(2f, searchRadius),
                 out Vector3 centre, out float halfWidth, out _))

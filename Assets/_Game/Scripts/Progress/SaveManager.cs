@@ -1,6 +1,8 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -33,7 +35,7 @@ public class MissionHistoryEntry
 [Serializable]
 public class SaveData
 {
-    public int saveVersion = 1;
+    public int saveVersion = SaveManager.CurrentSaveVersion;
     public long updatedAtUnixSeconds;
     public int playerXP;
     public int rank;
@@ -69,9 +71,21 @@ public interface ISaveCloudSync
 
 public class SaveManager : MonoBehaviour
 {
+    public const int CurrentSaveVersion = 2;
     public const string LocalSavePrefsKey = "save.player_data.json";
+    public const string LocalSaveSlot0PrefsKey = "save.player_data.slot.0";
+    public const string LocalSaveSlot1PrefsKey = "save.player_data.slot.1";
     public const string PendingUpgradePrefsKey = "save.active_upgrades.json";
     public const string KnownLiveriesPrefsKey = "save.liveries";
+
+    [Serializable]
+    sealed class LocalSaveSlot
+    {
+        public int formatVersion = 1;
+        public long sequence;
+        public string checksum;
+        public string payload;
+    }
 
     public static SaveManager Instance { get; private set; }
 
@@ -89,6 +103,8 @@ public class SaveManager : MonoBehaviour
 
     SaveConflictInfo pendingConflict;
     SaveData lastAppliedSave;
+    long localSaveSequence;
+    bool futureLocalSaveProtected;
     bool initialized;
     bool cloudPullAttempted;
 
@@ -225,7 +241,7 @@ public class SaveManager : MonoBehaviour
 
         return new SaveData
         {
-            saveVersion = 1,
+            saveVersion = CurrentSaveVersion,
             updatedAtUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
             playerXP = xpSystem.TotalXP,
             rank = xpSystem.CurrentRank,
@@ -249,6 +265,12 @@ public class SaveManager : MonoBehaviour
     {
         if (saveData == null)
             return;
+
+        if (!TryMigrateSaveData(saveData, out _))
+        {
+            Debug.LogWarning($"SaveManager: Ignoring save version {saveData.saveVersion}; this build supports through version {CurrentSaveVersion}.");
+            return;
+        }
 
         var xpSystem = XPSystem.EnsureExists();
         var unlockManager = UnlockManager.EnsureExists();
@@ -547,8 +569,32 @@ public class SaveManager : MonoBehaviour
     {
         if (data == null)
             return;
+        if (futureLocalSaveProtected)
+        {
+            Debug.LogWarning("SaveManager: Local save is from a newer version; preserving it without writing this build's data over it.");
+            return;
+        }
 
-        PlayerPrefs.SetString(LocalSavePrefsKey, JsonUtility.ToJson(data));
+        string payload = JsonUtility.ToJson(data);
+        long sequence = Math.Max(1, localSaveSequence + 1);
+        var slot = new LocalSaveSlot
+        {
+            formatVersion = 1,
+            sequence = sequence,
+            checksum = ComputeSaveChecksum(payload),
+            payload = payload
+        };
+
+        // Commit the next generation before touching the compatibility key. The
+        // other slot remains a recoverable snapshot if the process stops during
+        // this write or the newest PlayerPrefs value is damaged.
+        string slotKey = (sequence & 1L) == 0L ? LocalSaveSlot0PrefsKey : LocalSaveSlot1PrefsKey;
+        PlayerPrefs.SetString(slotKey, JsonUtility.ToJson(slot));
+        PlayerPrefs.Save();
+        localSaveSequence = sequence;
+
+        // Keep the old key readable by older builds and existing tooling.
+        PlayerPrefs.SetString(LocalSavePrefsKey, payload);
         PersistAuxiliaryCollections();
         PlayerPrefs.Save();
         lastAppliedSave = data;
@@ -556,19 +602,185 @@ public class SaveManager : MonoBehaviour
 
     SaveData LoadLocalBackup()
     {
+        SaveData newestSlotData = null;
+        long newestSlotSequence = 0;
+        long newestUnsupportedSequence = 0;
+        TryLoadLocalSaveSlot(LocalSaveSlot0PrefsKey, ref newestSlotData, ref newestSlotSequence, ref newestUnsupportedSequence);
+        TryLoadLocalSaveSlot(LocalSaveSlot1PrefsKey, ref newestSlotData, ref newestSlotSequence, ref newestUnsupportedSequence);
+        if (newestUnsupportedSequence > newestSlotSequence)
+        {
+            localSaveSequence = newestUnsupportedSequence;
+            futureLocalSaveProtected = true;
+            Debug.LogWarning($"SaveManager: Preserving newer local save sequence {newestUnsupportedSequence}; this build cannot safely apply or replace it.");
+            return null;
+        }
+
+        futureLocalSaveProtected = false;
+        localSaveSequence = newestSlotSequence;
+
         string payload = PlayerPrefs.GetString(LocalSavePrefsKey, string.Empty);
         if (string.IsNullOrWhiteSpace(payload))
-            return null;
+            return newestSlotData;
 
         try
         {
-            return JsonUtility.FromJson<SaveData>(payload);
+            SaveData data = JsonUtility.FromJson<SaveData>(payload);
+            if (!TryMigrateSaveData(data, out bool migrated))
+            {
+                Debug.LogWarning($"SaveManager: Ignoring local save version {data?.saveVersion.ToString() ?? "invalid"}; this build supports through version {CurrentSaveVersion}.");
+                if (data != null && data.saveVersion > CurrentSaveVersion && newestSlotData != null &&
+                    data.updatedAtUnixSeconds < newestSlotData.updatedAtUnixSeconds)
+                    return newestSlotData;
+                futureLocalSaveProtected = data != null && data.saveVersion > CurrentSaveVersion;
+                return futureLocalSaveProtected ? null : newestSlotData;
+            }
+
+            // Older builds know only the compatibility key. If one wrote a newer
+            // payload after this journal was created, honour that legacy save and
+            // migrate it forward instead of silently rolling the player back.
+            if (newestSlotData != null && data.updatedAtUnixSeconds < newestSlotData.updatedAtUnixSeconds)
+                return newestSlotData;
+
+            // Persist the upgraded payload before any later autosave can replace it.
+            if (migrated)
+            {
+                PlayerPrefs.SetString(LocalSavePrefsKey, JsonUtility.ToJson(data));
+                PlayerPrefs.Save();
+            }
+            return data;
         }
         catch (Exception exception)
         {
             Debug.LogWarning($"SaveManager: Failed to parse local save. {exception.Message}");
-            return null;
+            return newestSlotData;
         }
+    }
+
+    void TryLoadLocalSaveSlot(string key, ref SaveData newestData, ref long newestSequence,
+        ref long newestUnsupportedSequence)
+    {
+        string encodedSlot = PlayerPrefs.GetString(key, string.Empty);
+        if (string.IsNullOrWhiteSpace(encodedSlot)) return;
+
+        try
+        {
+            LocalSaveSlot slot = JsonUtility.FromJson<LocalSaveSlot>(encodedSlot);
+            if (slot == null || slot.formatVersion != 1 || slot.sequence <= newestSequence ||
+                string.IsNullOrEmpty(slot.payload) ||
+                !string.Equals(slot.checksum, ComputeSaveChecksum(slot.payload), StringComparison.Ordinal))
+                return;
+
+            SaveData data = JsonUtility.FromJson<SaveData>(slot.payload);
+            if (!TryMigrateSaveData(data, out bool migrated))
+            {
+                Debug.LogWarning($"SaveManager: Ignoring local save slot version {data?.saveVersion.ToString() ?? "invalid"}; this build supports through version {CurrentSaveVersion}.");
+                if (data != null && data.saveVersion > CurrentSaveVersion)
+                    newestUnsupportedSequence = Math.Max(newestUnsupportedSequence, slot.sequence);
+                return;
+            }
+
+            newestSequence = slot.sequence;
+            newestData = data;
+            if (migrated)
+            {
+                // The migrated record will be committed into the alternate slot on
+                // the next normal save; leave this verified generation intact.
+                Debug.Log("SaveManager: Loaded and migrated a local journal save.");
+            }
+        }
+        catch (Exception exception)
+        {
+            Debug.LogWarning($"SaveManager: Skipping damaged local save slot '{key}'. {exception.Message}");
+        }
+    }
+
+    static string ComputeSaveChecksum(string payload)
+    {
+        using (SHA256 sha = SHA256.Create())
+            return Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(payload ?? string.Empty)));
+    }
+
+    /// <summary>
+    /// Upgrades a deserialized local or cloud save to the current schema. Version 1
+    /// saves predate the non-null collection/nested-state invariant; upgrading them
+    /// makes partial or older payloads safe for every consumer. Future versions are
+    /// rejected so an older client cannot overwrite data it does not understand.
+    /// </summary>
+    public static bool TryMigrateSaveData(SaveData data, out bool migrated)
+    {
+        migrated = false;
+        if (data == null || data.saveVersion > CurrentSaveVersion)
+            return false;
+
+        // A missing version field deserializes as zero and is treated as the legacy
+        // version-1 shape, which is the oldest schema this client has stored.
+        if (data.saveVersion <= 0)
+        {
+            data.saveVersion = 1;
+            migrated = true;
+        }
+
+        while (data.saveVersion < CurrentSaveVersion)
+        {
+            if (data.saveVersion != 1)
+                return false;
+
+            MigrateVersion1To2(data);
+            data.saveVersion = 2;
+            migrated = true;
+        }
+
+        NormalizeCurrentSave(data, ref migrated);
+        return data.saveVersion == CurrentSaveVersion;
+    }
+
+    static void MigrateVersion1To2(SaveData data)
+    {
+        // Version 2 makes the fields below safe to consume without every screen and
+        // system repeating null checks. Preserve authored values and fill only
+        // fields absent from older JSON payloads.
+        data.unlockedCities ??= Array.Empty<string>();
+        data.unlockedBuses ??= Array.Empty<string>();
+        data.activeUpgrades ??= Array.Empty<SaveKeyValueEntry>();
+        data.liveries ??= Array.Empty<string>();
+        data.missionHistory ??= Array.Empty<MissionHistoryEntry>();
+        data.completedRouteKeys ??= Array.Empty<string>();
+        data.selectedCountry ??= string.Empty;
+        data.selectedCityCode ??= string.Empty;
+        data.selectedRouteId ??= string.Empty;
+        data.selectedBusId ??= string.Empty;
+        data.economy ??= new PlayerEconomyData();
+        data.vehicleState ??= new VehiclePersistentState();
+        data.lastMissionSettlement ??= new MissionSettlementData();
+
+        if (data.vehicleState.axleTyreWearNormalized == null ||
+            data.vehicleState.axleTyreWearNormalized.Length != 3)
+            data.vehicleState.axleTyreWearNormalized = new[] { .06f, .08f, .08f };
+    }
+
+    static void NormalizeCurrentSave(SaveData data, ref bool migrated)
+    {
+        bool changed = false;
+        changed |= data.unlockedCities == null; data.unlockedCities ??= Array.Empty<string>();
+        changed |= data.unlockedBuses == null; data.unlockedBuses ??= Array.Empty<string>();
+        changed |= data.activeUpgrades == null; data.activeUpgrades ??= Array.Empty<SaveKeyValueEntry>();
+        changed |= data.liveries == null; data.liveries ??= Array.Empty<string>();
+        changed |= data.missionHistory == null; data.missionHistory ??= Array.Empty<MissionHistoryEntry>();
+        changed |= data.completedRouteKeys == null; data.completedRouteKeys ??= Array.Empty<string>();
+        changed |= data.selectedCountry == null; data.selectedCountry ??= string.Empty;
+        changed |= data.selectedCityCode == null; data.selectedCityCode ??= string.Empty;
+        changed |= data.selectedRouteId == null; data.selectedRouteId ??= string.Empty;
+        changed |= data.selectedBusId == null; data.selectedBusId ??= string.Empty;
+        changed |= data.economy == null; data.economy ??= new PlayerEconomyData();
+        changed |= data.vehicleState == null; data.vehicleState ??= new VehiclePersistentState();
+        changed |= data.lastMissionSettlement == null; data.lastMissionSettlement ??= new MissionSettlementData();
+
+        if (data.vehicleState.axleTyreWearNormalized == null || data.vehicleState.axleTyreWearNormalized.Length != 3)
+        {
+            data.vehicleState.axleTyreWearNormalized = new[] { .06f, .08f, .08f };
+            changed = true;
+        }
+        migrated |= changed;
     }
 
     void LoadUpgradeStateFromPrefs()

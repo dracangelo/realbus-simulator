@@ -63,7 +63,7 @@ public class TrafficDebugHUD : MonoBehaviour
 
         float x = legendRect.x + 12f;
         float y = legendRect.y + 14f;
-        DrawLegendRow(new Rect(x, y, legendRect.width - 24f, 20f), pool.fullAiGizmoColor, "Full AI (physics)");
+        DrawLegendRow(new Rect(x, y, legendRect.width - 24f, 20f), pool.fullAiGizmoColor, "Near-field AI (Rigidbody)");
         DrawLegendRow(new Rect(x, y + 22f, legendRect.width - 24f, 20f), pool.splineGizmoColor, "Spline (cheap)");
         DrawLegendRow(new Rect(x, y + 44f, legendRect.width - 24f, 20f), pool.dormantGizmoColor, "Dormant");
     }

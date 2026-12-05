@@ -61,7 +61,7 @@ public class AIVehicleController : MonoBehaviour
     /// body. A hard turn is crept through instead of being taken at cruise, where
     /// the body would keep its speed and slide sideways across the road. Both
     /// simulation tiers call this, so a change to the rule cannot diverge between
-    /// the physics cars and the spline cars again.
+    /// the near-field Rigidbody vehicles and the spline vehicles again.
     /// </summary>
     public static float HardTurnSpeedLimitKmh(float desiredKmh, float alignment)
     {
@@ -140,7 +140,7 @@ public class AIVehicleController : MonoBehaviour
     }
 
     /// <summary>
-    /// Pure overtake decision shared by the physics and spline tiers. A lane must
+    /// Pure overtake decision shared by the near-field and spline tiers. A lane must
     /// exist, the leader must actually be slower, and the gap must be close enough
     /// that this is a pass rather than a speculative drift across the road.
     /// </summary>
@@ -1090,7 +1090,8 @@ public class AIVehicleController : MonoBehaviour
         float currentMs = currentSpeedKmh / 3.6f;
         float accel = targetMs >= currentMs ? maxAccel : maxBrake;
         float newMs = Mathf.MoveTowards(currentMs, targetMs, accel * Time.fixedDeltaTime);
-        // Physics owns position; the lane target is an absolute offset, never a per-frame drift.
+        // Resolve motion against the selected lane each step; never accumulate a
+        // transform-space drift while a lane change is easing.
         Vector3 velocity = forwardDir * newMs;
         // While a committed lane change is still easing, give the body a small
         // lateral component towards the new line. Pure pursuit alone converges,
@@ -1146,40 +1147,41 @@ public class AIVehicleController : MonoBehaviour
         }
         else
         {
-            velocity.y = (targetY - current.y) * 4f;
-            rb.linearVelocity = velocity;
-            rb.angularVelocity = Vector3.zero;
+            // Dynamic near-field bodies follow the same lane target using bounded
+            // accelerations. Keeping the speed controller separate from the rigidbody
+            // velocity lets contacts and collision impulses affect the car naturally.
+            float dt = Mathf.Max(Time.fixedDeltaTime, .0001f);
+            Vector3 side = Vector3.Cross(Vector3.up, forwardDir).normalized;
+            float targetForwardSpeed = newMs;
+            float actualForwardSpeed = Vector3.Dot(rb.linearVelocity, forwardDir);
+            float forwardAcceleration = Mathf.Clamp((targetForwardSpeed - actualForwardSpeed) / dt,
+                -Mathf.Max(0f, maxBrake), Mathf.Max(0f, maxAccel));
+
+            float targetLateralSpeed = Vector3.Dot(velocity, side);
+            float actualLateralSpeed = Vector3.Dot(rb.linearVelocity, side);
+            float lateralAccelerationLimit = Mathf.Max(3f, Mathf.Max(maxAccel, maxBrake) * .5f);
+            float lateralAcceleration = Mathf.Clamp((targetLateralSpeed - actualLateralSpeed) / dt,
+                -lateralAccelerationLimit, lateralAccelerationLimit);
+
+            float verticalAcceleration = (targetY - current.y) * 4f - rb.linearVelocity.y * 2f;
+            verticalAcceleration = Mathf.Clamp(verticalAcceleration, -6f, 6f);
+            rb.AddForce(forwardDir * forwardAcceleration + side * lateralAcceleration +
+                Vector3.up * verticalAcceleration, ForceMode.Acceleration);
 
             if (forwardDir.sqrMagnitude > 0.001f)
             {
                 Quaternion look = Quaternion.LookRotation(forwardDir, Vector3.up);
-                rb.MoveRotation(Quaternion.Slerp(rb.rotation, look, turnRate * Time.fixedDeltaTime));
+                float yawError = Mathf.DeltaAngle(rb.rotation.eulerAngles.y, look.eulerAngles.y) * Mathf.Deg2Rad;
+                float targetYawRate = Mathf.Clamp(yawError * Mathf.Max(.1f, turnRate), -1.8f, 1.8f);
+                float yawAcceleration = Mathf.Clamp((targetYawRate - rb.angularVelocity.y) / dt, -8f, 8f);
+                rb.AddTorque(Vector3.up * yawAcceleration, ForceMode.Acceleration);
             }
         }
 
-        currentSpeedKmh = newMs * 3.6f;
-    }
-
-    AIVehicleController FindFrontVehicle()
-    {
-        Vector3 fwd = transform.forward;
-        AIVehicleController best = null;
-        float bestDist = float.MaxValue;
-        for (int i = 0; i < ActiveVehicles.Count; i++)
-        {
-            var other = ActiveVehicles[i];
-            if (other == null || other == this) continue;
-            Vector3 to = other.transform.position - transform.position;
-            float forward = Vector3.Dot(fwd, to.normalized);
-            if (forward < 0.65f) continue;
-            float dist = to.magnitude;
-            if (dist < bestDist)
-            {
-                bestDist = dist;
-                best = other;
-            }
-        }
-        return best;
+        float measuredSpeedMs = rb != null && !rb.isKinematic
+            ? Mathf.Max(0f, Vector3.Dot(rb.linearVelocity, transform.forward))
+            : newMs;
+        currentSpeedKmh = measuredSpeedMs * 3.6f;
     }
 
     public void PullOverForEmergency(float duration = 4f)

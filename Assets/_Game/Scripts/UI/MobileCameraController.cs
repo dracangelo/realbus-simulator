@@ -36,6 +36,7 @@ public class MobileCameraController : MonoBehaviour
     float baseFieldOfView;
     Bounds busLocalBounds;
     Coroutine binding;
+    float nextBusLookupTime;
     readonly RaycastHit[] cameraHits = new RaycastHit[12];
 
     // ── Cinematic Camera Dynamics ────────────────────────────────────
@@ -78,6 +79,7 @@ public class MobileCameraController : MonoBehaviour
         ReleaseMirror();
         bus = null;
         targetCamera = null;
+        nextBusLookupTime = 0f;
         orbitYaw = 0f;
         orbitPitch = 0f;
         currentChassisRoll = 0f;
@@ -94,12 +96,12 @@ public class MobileCameraController : MonoBehaviour
     IEnumerator BindWhenReady()
     {
         yield return null;
-        for (int frame = 0; frame < 120 && (bus == null || targetCamera == null); frame++)
+        for (int retry = 0; retry < 20 && (bus == null || targetCamera == null); retry++)
         {
             bus = MissionManager.Instance != null ? MissionManager.Instance.busController : null;
             if (bus == null || !bus.isActiveAndEnabled) bus = FindAnyObjectByType<BusController>();
             targetCamera = Camera.main != null ? Camera.main : FindAnyObjectByType<Camera>();
-            if (bus == null || targetCamera == null) yield return null;
+            if (bus == null || targetCamera == null) yield return new WaitForSecondsRealtime(.1f);
         }
         binding = null;
         if (bus == null || targetCamera == null) { SetMirrorVisible(false); yield break; }
@@ -115,7 +117,17 @@ public class MobileCameraController : MonoBehaviour
     {
         if (bus == null || !bus.isActiveAndEnabled || targetCamera == null)
         {
-            if (binding == null && FindAnyObjectByType<BusController>() != null) Rebind();
+            if (binding == null && Time.unscaledTime >= nextBusLookupTime)
+            {
+                nextBusLookupTime = Time.unscaledTime + .5f;
+                BusController candidate = MissionManager.Instance != null
+                    ? MissionManager.Instance.busController
+                    : null;
+                if (candidate == null || !candidate.isActiveAndEnabled)
+                    candidate = FindAnyObjectByType<BusController>();
+                Camera candidateCamera = Camera.main != null ? Camera.main : FindAnyObjectByType<Camera>();
+                if (candidate != null && candidateCamera != null) Rebind();
+            }
             return;
         }
         if (PhotoModeController.Instance != null && PhotoModeController.Instance.IsPhotoModeActive)

@@ -32,6 +32,8 @@ public sealed class RuntimeDistanceCuller : MonoBehaviour
     readonly List<Entry> entries = new List<Entry>();
     Plane[] frustumPlanes;
     float refreshTimer;
+    float nextCameraLookupTime;
+    float nextBusLookupTime;
 
     public void Register(GameObject root)
     {
@@ -107,8 +109,11 @@ public sealed class RuntimeDistanceCuller : MonoBehaviour
 
     void ResolveViewerReferences()
     {
-        if (viewerCamera == null)
+        if (viewerCamera == null && Time.unscaledTime >= nextCameraLookupTime)
+        {
+            nextCameraLookupTime = Time.unscaledTime + .5f;
             viewerCamera = Camera.main != null ? Camera.main : FindAnyObjectByType<Camera>();
+        }
 
         if (viewerTransform != null)
             return;
@@ -119,7 +124,12 @@ public sealed class RuntimeDistanceCuller : MonoBehaviour
             return;
         }
 
-        var bus = FindAnyObjectByType<BusController>();
+        if (Time.unscaledTime < nextBusLookupTime) return;
+        nextBusLookupTime = Time.unscaledTime + .5f;
+        var mission = MissionManager.Instance;
+        var bus = mission != null ? mission.busController : null;
+        if (bus == null || !bus.isActiveAndEnabled)
+            bus = FindAnyObjectByType<BusController>();
         if (bus != null)
             viewerTransform = bus.transform;
     }

@@ -185,7 +185,7 @@ public class SplineVehicle : MonoBehaviour
         if (!roadGraph.IsValidNode(targetNodeIndex))
             return;
 
-        // Match the full-physics controller: lanes belong to the directed
+        // Match the near-field controller: lanes belong to the directed
         // edge, so clamp after a turn onto a road with fewer lanes.
         laneIndex = Mathf.Clamp(laneIndex, 0, Mathf.Max(1, roadGraph.GetLaneCount(currentNodeIndex, targetNodeIndex)) - 1);
 
@@ -217,7 +217,7 @@ public class SplineVehicle : MonoBehaviour
         laneShift = AIVehicleController.StepLaneChange(laneShift, laneShiftTarget,
             laneChangeMetersPerSecond, dt);
 
-        // The same lane line the full-physics controller drives: a lane point at each
+        // The same lane line as the near-field controller: a lane point at each
         // end of this link, and a lookahead on it, so a low-detail car also stays in
         // its lane instead of cutting diagonally towards the next junction.
         LaneFrame frame = TrafficLane.Frame(roadGraph, currentNodeIndex, targetNodeIndex,
@@ -235,7 +235,7 @@ public class SplineVehicle : MonoBehaviour
         junctionTurnGraceTimer = Mathf.Max(0f, junctionTurnGraceTimer - dt);
         Vector3 right = Vector3.Cross(Vector3.up, segment);
         float bodyHalfWidth = Mathf.Max(.6f, vehicleWidth * .5f);
-        // Same rail as the full-physics tier, and likewise never switched off: it is
+        // Same rail as the near-field tier, and likewise never switched off: it is
         // measured to the nearest point of this link's asphalt (and the exit link in
         // the junction mouth), so a corner is steered, not cut over the kerb.
         transform.position = TrafficLane.ClampToRoad(roadGraph, currentNodeIndex, targetNodeIndex,
@@ -254,7 +254,7 @@ public class SplineVehicle : MonoBehaviour
         if (dir.sqrMagnitude < .0001f) dir = segment;
         else dir.Normalize();
 
-        // Mirror the full-physics controller: a steering line behind or far to the
+        // Mirror the near-field controller: a steering line behind or far to the
         // side of the body is a hard turn. Without this the spline tier kept its
         // cruise speed and slid sideways across the road while it swung round.
         desired = AIVehicleController.HardTurnSpeedLimitKmh(desired,
@@ -372,9 +372,9 @@ public class SplineVehicle : MonoBehaviour
     }
 
     /// <summary>
-    /// Cheap-tier counterpart of the full controller's intent pass. The spline body
+    /// Cheap-tier counterpart of the near-field controller's intent pass. The spline body
     /// still steers to one lane line, but the line may temporarily sit in the
-    /// offside lane so a slow or stopped vehicle can be passed without a physics
+    /// offside lane so a slow or stopped vehicle can be passed without a near-field
     /// body forcing it to a crawl.
     /// </summary>
     void UpdateLaneIntent(float desiredKmh, float dt)

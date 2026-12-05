@@ -770,7 +770,8 @@ public class VehiclePool : MonoBehaviour
             Vector3 point = Vector3.zero;
 
             Vector3 prefPoint = GetSpawnPoint(node, next, preferredLane, candidateAlong);
-            if (IsSpawnPointClear(prefPoint, ignore) && IsOnDrawnAsphalt(prefPoint))
+            if (IsSpawnPointClear(prefPoint, ignore) && IsOnDrawnAsphalt(prefPoint) &&
+                IsOnLegalTrafficSide(node, next, preferredLane))
             {
                 candidateLane = preferredLane;
                 point = prefPoint;
@@ -781,7 +782,8 @@ public class VehiclePool : MonoBehaviour
                 {
                     if (l == preferredLane) continue;
                     Vector3 altPoint = GetSpawnPoint(node, next, l, candidateAlong);
-                    if (IsSpawnPointClear(altPoint, ignore) && IsOnDrawnAsphalt(altPoint))
+                    if (IsSpawnPointClear(altPoint, ignore) && IsOnDrawnAsphalt(altPoint) &&
+                        IsOnLegalTrafficSide(node, next, l))
                     {
                         candidateLane = l;
                         point = altPoint;
@@ -916,8 +918,29 @@ public class VehiclePool : MonoBehaviour
     /// never draws as asphalt. Spawning there is exactly how a car appears parked in a
     /// field, so a candidate point is only used when the drawn road covers it.
     /// </summary>
-    static bool IsOnDrawnAsphalt(Vector3 point)
-        => TrafficLane.IsOnAsphalt(TrafficLane.RuntimeSurface, point, 1.5f);
+    bool IsOnDrawnAsphalt(Vector3 point)
+    {
+        RoadSurfaceIndex roads = TrafficLane.RuntimeSurface;
+        if (roads == null || roads.IsEmpty) return true;
+
+        // Measure against the body width with a small wheel-edge margin. The old
+        // positive 1.5 m clearance expanded asphalt out into the kerb and allowed
+        // a spawn that the road mesh did not actually cover.
+        float bodyInset = Mathf.Max(0.2f, WidestVehicleWidth * 0.5f + 0.15f);
+        return roads.ContainsWithInset(point, bodyInset);
+    }
+
+    bool IsOnLegalTrafficSide(int fromNode, int toNode, int lane)
+    {
+        if (roadGraph == null || roadGraph.IsOneWay(fromNode, toNode) ||
+            roadGraph.IsSharedLane(fromNode, toNode))
+            return true;
+
+        LaneFrame frame = TrafficLane.Frame(roadGraph, fromNode, toNode, lane);
+        if (!frame.IsValid) return false;
+        Vector3 lateral = frame.Start - roadGraph.GetNodePosition(fromNode);
+        return TrafficLane.IsOnKerbSide(lateral, frame.Direction, roadGraph.DrivesOnLeft);
+    }
 
     bool IsTrafficGraphDisabledByConfig()
     {
@@ -1007,10 +1030,10 @@ public class VehiclePool : MonoBehaviour
         // Use the shaped daily volume (night trough, daytime flow, two peaks),
         // not the raw rush multiplier, which was flat for every non-peak hour.
         float volume = GetTrafficDensityVolume();
-        float targetFraction = Mathf.Lerp(minActiveFraction, maxActiveFraction, volume);
-        targetActive = Mathf.Clamp(
-            Mathf.Max(minActiveVehicles, Mathf.RoundToInt(targetFraction * pooled.Count)),
-            0, pooled.Count);
+        // Keep the shared policy's performance ceiling while letting the time-of-day
+        // profile produce a real night trough and busier rush-hour streets.
+        targetActive = TrafficPerformancePolicy.ActiveVehicleTarget(
+            pooled.Count, volume, minActiveVehicles, minActiveFraction, maxActiveFraction);
         DensityTarget = targetActive;
 
         // The warm-up fill already sits in the streets ahead of the bus under the

@@ -21,13 +21,24 @@ public static class TrafficPerformancePolicy
     public const int FallbackPoolSize = 64;
 
     // ── Active fleet ────────────────────────────────────────────────────────
-    // The daily curve scales the active count between these fractions. 0.62 at
-    // rush hour leaves about 74 of the 120 imported bodies on the road, against
-    // 147 before, while a quiet hour still keeps a visible floor under the street.
-    public const float MinActiveFraction = 0.50f;
+    // The daily curve scales the active count between these fractions. The old
+    // 0.50 floor left nearly the same number of cars on quiet streets as at rush
+    // hour. A 0.20 trough gives the clock a visible effect (about 30 of 120 at
+    // a very quiet hour, up to 74 at peak) within the existing performance cap.
+    public const float MinActiveFraction = 0.20f;
     public const float MaxActiveFraction = 0.62f;
     public const int ImportedMinActiveVehicles = 12;
     public const int FallbackMinActiveVehicles = 8;
+
+    /// <summary>Maps clock volume to a capped active-vehicle count.</summary>
+    public static int ActiveVehicleTarget(int poolSize, float volume, int minimumVehicles,
+        float minimumFraction, float maximumFraction)
+    {
+        int pool = Mathf.Max(0, poolSize);
+        float fraction = Mathf.Lerp(Mathf.Clamp01(minimumFraction),
+            Mathf.Clamp01(maximumFraction), Mathf.Clamp01(volume));
+        return Mathf.Clamp(Mathf.Max(minimumVehicles, Mathf.RoundToInt(fraction * pool)), 0, pool);
+    }
 
     // ── Simulation tiers ────────────────────────────────────────────────────
     // Full physics is the expensive tier: a rigidbody, wheel-free but still a

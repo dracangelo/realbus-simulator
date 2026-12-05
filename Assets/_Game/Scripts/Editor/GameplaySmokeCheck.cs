@@ -466,21 +466,36 @@ public static class GameplaySmokeCheck
                     stopAnchors++;
                     // An anchor that cannot be measured is a failure, not a pass: a
                     // missing path used to skip every stop and look clean.
-                    if (!RoadSpawnResolver.NearestPathFrame(stopPath, anchor.position,
-                            out Vector3 pathPoint, out _))
-                    {
-                        stopsUnmeasured++;
-                        continue;
-                    }
-
                     // Placement and audit must use the same heading. A loop route
                     // has two path segments at the same distance from a stop; the
                     // raw nearest tangent can be the return leg, which is exactly
                     // how a shelter ends up on the oncoming kerb. The graph approach
                     // is the pass the mission actually drives.
                     int stopIndex = anchor.GetComponent<StopTrigger>().stopIndex;
+                    if (stopRoute == null || stopRoute.stops == null ||
+                        stopIndex < 0 || stopIndex >= stopRoute.stops.Length || GPSManager.Instance == null)
+                    {
+                        stopsUnmeasured++;
+                        continue;
+                    }
+                    BusStopData stop = stopRoute.stops[stopIndex];
+                    Vector3 stopWorld = GPSManager.Instance.GpsToWorld(stop.latitude, stop.longitude);
+                    stopWorld.y = 0f;
                     Vector3 approach = RoadSpawnResolver.StopApproachHeading(stopRoute, stopIndex,
-                        anchor.position, Vector3.forward, AIRoadGraph.FindCityGraph());
+                        stopWorld, Vector3.forward, AIRoadGraph.FindCityGraph());
+                    // Use the same driven-path projection as placement. The generic
+                    // nearest frame can select a closer return leg on loops, then
+                    // falsely report a correctly placed stop on the opposite kerb.
+                    // When the route has a stop point that is not embedded in its
+                    // geometry, the spawner deliberately falls back to that GPS
+                    // point, so the audit must keep the same fallback too.
+                    Vector3 pathPoint = RoadSpawnResolver.StopApproachAnchor(stopRoute,
+                        stopIndex, stopWorld, approach);
+                    if (stopPath == null || approach.sqrMagnitude < .01f)
+                    {
+                        stopsUnmeasured++;
+                        continue;
+                    }
                     Vector3 kerbSide = RoadSpawnResolver.KerbSide(approach, drivesOnLeft);
                     if (kerbSide.sqrMagnitude < .5f)
                     {
@@ -689,9 +704,11 @@ public static class GameplaySmokeCheck
         if (captureStage == 2)
         {
             int cockpitScreenCameras = Object.FindObjectsByType<Camera>().Count(c => c.enabled && c.targetTexture == null);
-            bool inset = GameObject.Find("RearViewCanvas") != null;
-            passed &= cockpitScreenCameras == 1 && !inset;
-            Debug.Log($"SMOKE cockpit screenCameras={cockpitScreenCameras} inset={inset} passed={passed}");
+            GameObject rearViewCanvas = GameObject.Find("RearViewCanvas");
+            bool inset = rearViewCanvas != null && rearViewCanvas.activeInHierarchy;
+            bool cockpitOk = cockpitScreenCameras == 1 && !inset;
+            passed &= cockpitOk;
+            Debug.Log($"SMOKE cockpit screenCameras={cockpitScreenCameras} inset={inset} passed={cockpitOk}");
             CaptureCamera("/tmp/realbus-cockpit.png");
             captureStage = 3;
             return;

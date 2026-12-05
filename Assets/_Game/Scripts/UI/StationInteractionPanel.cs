@@ -30,6 +30,9 @@ public class StationInteractionPanel : MonoBehaviour
     float noticeUntil;
     string noticeKey;
     int targetIndex = TargetFractions.Length - 1;
+    float nextBusLookupTime;
+    float nextStationCacheRefreshTime;
+    GasStationServicePoint[] sceneStations;
 
     TMP_Text titleLabel, modeLabel, levelLabel, progressLabel, estimateLabel, statusLabel, targetHeading;
     TMP_Text startLabel, stopLabel;
@@ -62,7 +65,11 @@ public class StationInteractionPanel : MonoBehaviour
     {
         if (canvas != null) Destroy(canvas.gameObject);
         canvas = null;
+        bus = null;
         station = null;
+        sceneStations = null;
+        nextBusLookupTime = 0f;
+        nextStationCacheRefreshTime = 0f;
         dismissed = false;
         wasActive = false;
         noticeUntil = 0f;
@@ -77,11 +84,11 @@ public class StationInteractionPanel : MonoBehaviour
 
     IEnumerator BindWhenReady()
     {
-        for (int frame = 0; frame < 180; frame++)
+        for (int retry = 0; retry < 30; retry++)
         {
             bus = FindAnyObjectByType<BusController>();
             if (bus != null) { Build(); yield break; }
-            yield return null;
+            yield return new WaitForSecondsRealtime(.1f);
         }
     }
 
@@ -89,13 +96,15 @@ public class StationInteractionPanel : MonoBehaviour
     {
         if (bus == null)
         {
+            if (Time.unscaledTime < nextBusLookupTime) return;
+            nextBusLookupTime = Time.unscaledTime + .5f;
             bus = FindAnyObjectByType<BusController>();
             if (bus == null) return;
             if (canvas == null) Build();
         }
 
         scanTimer -= Time.unscaledDeltaTime;
-        if (scanTimer <= 0f || station == null)
+        if (scanTimer <= 0f)
         {
             scanTimer = .25f;
             var found = FindNearbyStation();
@@ -124,12 +133,16 @@ public class StationInteractionPanel : MonoBehaviour
     GasStationServicePoint FindNearbyStation()
     {
         if (bus == null) return null;
-        var points = FindObjectsByType<GasStationServicePoint>(FindObjectsInactive.Exclude);
+        if (sceneStations == null || Time.unscaledTime >= nextStationCacheRefreshTime)
+        {
+            sceneStations = FindObjectsByType<GasStationServicePoint>(FindObjectsInactive.Exclude);
+            nextStationCacheRefreshTime = Time.unscaledTime + (sceneStations.Length == 0 ? 2f : 10f);
+        }
         GasStationServicePoint best = null;
         float bestDistance = float.MaxValue;
-        for (int i = 0; i < points.Length; i++)
+        for (int i = 0; i < sceneStations.Length; i++)
         {
-            var point = points[i];
+            var point = sceneStations[i];
             if (point == null || !point.IsBusInside(bus)) continue;
             float distance = Vector3.SqrMagnitude(point.transform.position - bus.transform.position);
             if (distance < bestDistance)

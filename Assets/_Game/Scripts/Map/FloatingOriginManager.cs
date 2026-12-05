@@ -32,6 +32,7 @@ public class FloatingOriginManager : MonoBehaviour
 
     readonly List<(Transform transform, Rigidbody rigidbody)> _registrations = new();
     double _lastShiftTime;
+    float _nextTrackedObjectLookupTime;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void EnsureInstance()
@@ -63,8 +64,10 @@ public class FloatingOriginManager : MonoBehaviour
     {
         if (trackedObject == null)
         {
+            if (Time.unscaledTime < _nextTrackedObjectLookupTime) return;
+            _nextTrackedObjectLookupTime = Time.unscaledTime + .5f;
             var bus = MissionManager.Instance != null ? MissionManager.Instance.busController : null;
-            if (bus == null) bus = FindAnyObjectByType<BusController>();
+            if (bus == null || !bus.isActiveAndEnabled) bus = FindAnyObjectByType<BusController>();
             trackedObject = bus != null ? bus.transform : null;
         }
 

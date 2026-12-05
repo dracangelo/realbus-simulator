@@ -63,7 +63,6 @@
     <Compile Include="Assets/_Game/Scripts/Weather/WeatherPhysics.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/MainMenuUI.cs" />
     <Compile Include="Assets/_Game/Scripts/Traffic/OsmTrafficSignalSpawner.cs" />
-    <Compile Include="Assets/_Game/Input/BusInputActions.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/RouteMapGraphic.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/MobileCameraController.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/StopApproachUI.cs" />

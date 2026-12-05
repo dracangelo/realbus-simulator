@@ -28,7 +28,7 @@ public static class TrafficBusPolicy
     public const float MinSpawnDistanceMeters = 90f;
     public const float MaxSpawnDistanceMeters = 420f;
 
-    // Full-physics tier: a 12 m bus with passengers.
+    // Near-field tier: a 12 m bus with passengers.
     public const float BusMaxAccel = 3.0f;
     public const float BusMaxBrake = 6.5f;
     public const float BusTurnRate = 2.8f;
@@ -104,7 +104,7 @@ public static class TrafficBusPolicy
     }
 
     /// <summary>
-    /// Applies the bus's motion envelope to the full-physics controller. The
+    /// Applies the bus's motion envelope to the near-field controller. The
     /// measured length and width are kept: a minibus and a coach must not share
     /// the same bumper gap.
     /// </summary>
