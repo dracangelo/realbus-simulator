@@ -1478,7 +1478,11 @@ public class SceneBootstrap : MonoBehaviour
         if (graphs == null || graphs.Length == 0)
             return null;
 
-        const float maxGraphDistanceMeters = 2500f;
+        // A city graph must be close to the active route's first stop. The old
+        // 2.5 km tolerance accepted the sample graph when its nodes were almost
+        // a kilometre from the Berlin stop; traffic then warmed successfully but
+        // every vehicle stayed dormant because no legal spawn links were nearby.
+        const float maxGraphDistanceMeters = 250f;
 
         var city = GameState.Instance?.selectedCity ?? CityManager.Instance?.activeCity;
         if (city == null)

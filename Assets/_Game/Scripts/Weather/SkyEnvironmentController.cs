@@ -424,6 +424,7 @@ public class SkyEnvironmentController : MonoBehaviour
 
         var clock = TimeOfDaySystem.Instance;
         float daylight = clock != null ? clock.GetDaylightFactor() : 0.75f;
+        bool isNight = clock != null && clock.IsNight;
         float nightFactor = clock != null ? clock.ArtificialLightFactor : 0f;
         float sunElevation = clock != null ? clock.SunElevationDegrees : 45f;
         Color skyTint = clock != null ? clock.GetSkyTint() : Color.white;

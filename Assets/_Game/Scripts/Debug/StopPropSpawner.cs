@@ -376,21 +376,35 @@ public class StopPropSpawner : MonoBehaviour
                     }
                 }
             }
+            bool usedCompactFallback = false;
             if (!clear)
             {
-                // Remove the rejected shelter and any decoration created for it
-                // before substituting the compact marker, otherwise its totem
-                // and commuters would remain beside the fallback.
+                // A wide shelter may not fit between the curb and the next street.
+                // Try the imported bench/sign props at a conservative scale before
+                // falling all the way back to the procedural poster marker.
                 foreach (Transform prop in stopRoot.transform)
                     if (prop != null) Destroy(prop.gameObject);
-                BusStopPosterBuilder.SpawnStandalonePosterTotem(stopRoot, i, leftTraffic);
-                Debug.LogWarning($"[StopPropSpawner] Shelter cannot fit safely at '{stop.stopName}'; retaining kerb docking anchor with advertising totem.");
+                GameObject compact = TrySpawnCompactFallback(stopRoot.transform, prefab, roads,
+                    outward, generatedStopPrefabs);
+                if (compact != null)
+                {
+                    clear = true;
+                    usedCompactFallback = true;
+                    BusStopPosterBuilder.SpawnAmbientCommuters(stopRoot.transform,
+                        compact.transform.localPosition, i);
+                    Debug.Log($"[StopPropSpawner] Shelter did not fit at '{stop.stopName}'; placed compact {compact.name} on the clear pavement.");
+                }
+                else
+                {
+                    BusStopPosterBuilder.SpawnStandalonePosterTotem(stopRoot, i, leftTraffic);
+                    Debug.LogWarning($"[StopPropSpawner] No shelter, bench or stop sign can fit safely at '{stop.stopName}'; retaining kerb docking anchor with advertising totem.");
+                }
             }
 
             SpawnedStopCount++;
             if (!NearFieldComplete && SpawnedStopCount >= Mathf.Min(nearFieldStopsBeforeReady, servedStopCount))
                 NearFieldComplete = true;
-            if (logSpawns)
+            if (logSpawns && !usedCompactFallback)
                 Debug.Log($"[StopPropSpawner] Spawned {propPath} with posters at stop '{stop.stopName}'.");
 
             // One stop per frame: the next shelter is built while the loading
@@ -495,6 +509,63 @@ public class StopPropSpawner : MonoBehaviour
             prop.transform.position += outward * step;
         }
         return false;
+    }
+
+    GameObject TrySpawnCompactFallback(Transform stopRoot, GameObject rejectedPrefab,
+        RoadSurfaceIndex roads, Vector3 outward, GameObject[] generatedStopPrefabs)
+    {
+        var candidates = new List<GameObject>();
+        var seen = new HashSet<GameObject>();
+        if (generatedStopPrefabs != null)
+            for (int i = 0; i < generatedStopPrefabs.Length; i++)
+                AddCompactCandidate(generatedStopPrefabs[i], rejectedPrefab, candidates, seen);
+
+        foreach (var pair in cachedPropPrefabs)
+            AddCompactCandidate(pair.Value, rejectedPrefab, candidates, seen);
+
+        candidates.Sort((a, b) => CompactFallbackPriority(a).CompareTo(CompactFallbackPriority(b)));
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            GameObject candidatePrefab = candidates[i];
+            GameObject candidate = Instantiate(candidatePrefab, stopRoot);
+            candidate.name = candidatePrefab.name + "_CompactFallback";
+            ImportedVehicleVisualRepair.DisableEmbeddedCameras(candidate.transform);
+            foreach (var renderer in candidate.GetComponentsInChildren<Renderer>(true))
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            candidate.AddComponent<DistanceVisibility>().visibleDistance = 420f;
+            ImportedMaterialPalette.ApplyFallback(candidate, importedPropFallbackColor);
+            RepairShelterGlass(candidate);
+            candidate.transform.localPosition = Vector3.up * stopModelVerticalOffset;
+            candidate.transform.localRotation = Quaternion.Euler(0f,
+                Random.Range(randomYawRange.x, randomYawRange.y), 0f);
+            float compactScale = Mathf.Clamp(randomScaleRange.x, 0.8f, 1.15f);
+            candidate.transform.localScale = Vector3.Scale(candidate.transform.localScale,
+                Vector3.one * compactScale);
+
+            if (MoveClearOfRoad(candidate, roads, outward, .65f, .5f, 12))
+                return candidate;
+
+            Destroy(candidate);
+        }
+
+        return null;
+    }
+
+    static void AddCompactCandidate(GameObject candidate, GameObject rejected,
+        List<GameObject> candidates, HashSet<GameObject> seen)
+    {
+        if (candidate == null || candidate == rejected || !seen.Add(candidate)) return;
+        int priority = CompactFallbackPriority(candidate);
+        if (priority < int.MaxValue) candidates.Add(candidate);
+    }
+
+    static int CompactFallbackPriority(GameObject candidate)
+    {
+        if (candidate == null) return int.MaxValue;
+        string name = candidate.name.ToLowerInvariant();
+        if (name.Contains("bench")) return 0;
+        if (name.Contains("sign")) return 1;
+        return int.MaxValue;
     }
 
     void ClearSpawnedProps()

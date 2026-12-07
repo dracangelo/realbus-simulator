@@ -14,6 +14,7 @@ public static class GameplaySmokeCheck
     static bool sampled;
     static Vector3 startPosition;
     static float sampledAt;
+    static double smokeClockStartMinutes;
     static int captureStage;
     static bool introCaptured;
     static bool passed;
@@ -141,6 +142,7 @@ public static class GameplaySmokeCheck
     static bool routeNavigatorArrows;
     static bool routeNavigatorBeacon;
     static bool routeNavigatorHud;
+    static int routeSmokeScaleCorrections;
     static GameplaySmokeCheck() { EditorApplication.update += Tick; }
 
     public static void Run()
@@ -361,6 +363,7 @@ public static class GameplaySmokeCheck
             peakSpeed = 0f; maxCameraRoll = 0f; highestGear = 0; lastTelemetrySecond = -1;
             sampled = true;
             sampledAt = Time.time;
+            smokeClockStartMinutes = GameClock.SimMinutes;
             Debug.Log($"SMOKE city={CityManager.Instance?.activeCity?.cityCode} gps={GPSManager.Instance != null} roads={OSMLoader.Instance?.dataLoaded}/{OSMRoadMeshBuilder.Instance?.roadsBuilt} buildings={OSMBuildingLoader.Instance?.dataLoaded}/{OSMBuildingMeshBuilder.Instance?.buildingsBuilt} mission={MissionManager.Instance?.missionState}");
             foreach (var b in Object.FindObjectsByType<BusController>(FindObjectsInactive.Include))
                 Debug.Log($"SMOKE bus={b.name} active={b.gameObject.activeInHierarchy} engine={b.engineData != null} transmission={b.transmissionData != null} pos={b.transform.position} scale={b.transform.lossyScale} renderers={b.GetComponentsInChildren<Renderer>().Length} interlock={b.ServiceBrakeInterlock} fuelEmpty={b.FuelDepleted} park={b.ParkingBrakeActive}");
@@ -683,6 +686,36 @@ public static class GameplaySmokeCheck
             }
         }
 
+        // Exercise both ends of the world clock in one run. This catches a clock
+        // that reports the right hour while leaving its sun or night-light demand
+        // stuck at the previous phase.
+        if (clock != null)
+        {
+            float restoreMinutes = clock.currentTimeMinutes;
+            clock.SetTimeOfDay(720f);
+            bool noonDay = !clock.IsNight;
+            float noonVisibility = clock.GetSunVisibilityFactor();
+            float noonArtificial = clock.ArtificialLightFactor;
+            Quaternion noonRotation = dayLight != null ? dayLight.transform.rotation : Quaternion.identity;
+
+            clock.SetTimeOfDay(0f);
+            bool midnightNight = clock.IsNight;
+            float midnightVisibility = clock.GetSunVisibilityFactor();
+            float midnightArtificial = clock.ArtificialLightFactor;
+            float sunRotationChange = dayLight != null
+                ? Quaternion.Angle(noonRotation, dayLight.transform.rotation)
+                : 0f;
+            bool timeLightingOk = noonDay && midnightNight && noonVisibility > 0.9f &&
+                midnightVisibility < 0.05f && midnightArtificial > noonArtificial + 0.8f &&
+                (dayLight == null || sunRotationChange > 60f);
+            Debug.Log($"SMOKE clockLighting noonDay={noonDay} midnightNight={midnightNight} " +
+                $"sunVisibility={noonVisibility:F2}->{midnightVisibility:F2} " +
+                $"artificial={noonArtificial:F2}->{midnightArtificial:F2} " +
+                $"sunRotationChange={sunRotationChange:F1} passed={timeLightingOk}");
+            passed &= timeLightingOk;
+            clock.SetTimeOfDay(restoreMinutes);
+        }
+
 
         // The depot is the other half of "the bus can leave": it has to own its
         // lanes (no prop standing in them, traffic on them) and the bus has to end
@@ -707,7 +740,12 @@ public static class GameplaySmokeCheck
             if (depotTraffic != null && depotTraffic.enableTraffic)
             {
                 passed &= depotTraffic.VehicleCount > 0;
-                passed &= trafficMoved > 5f;   // spawned traffic that never drives is not traffic
+                // Yard vehicles are deliberately held while a street vehicle
+                // crosses the driveway. Only demand motion when the spawner is
+                // not holding them; measuring the parked queue as a traffic
+                // failure made a healthy, yielding depot fail the smoke check.
+                if (!depotTraffic.HoldingStreetTraffic)
+                    passed &= trafficMoved > 5f;
             }
             // Six seconds is not always enough to cross a 28 m yard; the extended
             // run is where leaving the depot can be asserted rather than logged.
@@ -738,6 +776,13 @@ public static class GameplaySmokeCheck
             return;
         }
         if (Time.time - sampledAt < driveDuration + 3) return;
+        double simMinutesAdvanced = GameClock.SimMinutes - smokeClockStartMinutes;
+        if (simMinutesAdvanced < 0d) simMinutesAdvanced += 1440d;
+        bool simulationClockAdvanced = simMinutesAdvanced > 0.02d;
+        Debug.Log($"SMOKE simulationClock start={smokeClockStartMinutes:F2} " +
+            $"now={GameClock.SimMinutes:F2} advanced={simMinutesAdvanced:F3} " +
+            $"gameTime={ScheduleManager.Instance?.currentTimeString ?? "none"} passed={simulationClockAdvanced}");
+        passed &= simulationClockAdvanced;
         SessionState.SetBool("RealBus.SmokeCheck", false);
         SessionState.SetBool("RealBus.SmokeExtended", false);
         SessionState.SetBool("RealBus.SmokeHandling", false);
@@ -1064,6 +1109,10 @@ public static class GameplaySmokeCheck
             $"countryLeft={(country != null && country.DrivesOnLeft)} passed={sidesOk}");
 
         bool trafficOk = laneOk && texturedOk && variedOk && liveriesOk && sidesOk;
+        bool trafficActive = densityEnabled > 0 && fullAi + spline > 0;
+        trafficOk &= trafficActive;
+        Debug.Log($"SMOKE trafficActivation enabled={densityEnabled} fullAi={fullAi} spline={spline} " +
+            $"dormant={dormant} passed={trafficActive}");
         Debug.Log($"SMOKE liveries painted={liveryPainted} distinct={liveryColors.Count} passed={liveriesOk}");
         string laneFloor = pool.roadGraph != null ? pool.roadGraph.MinimumLaneWidth.ToString("F2") : "n/a";
         int trafficRenderers = pool.GetComponentsInChildren<Renderer>().Length;
@@ -1092,6 +1141,16 @@ public static class GameplaySmokeCheck
     /// </summary>
     static void TickRoute(double elapsed)
     {
+        // This runner has no player input. Keep its simulation clock owned by the
+        // smoke check so an editor pause callback cannot strand a real stop-dwell
+        // coroutine forever. Record every correction as evidence in the report.
+        if (Mathf.Abs(Time.timeScale - RouteTimeScale) > 0.01f)
+        {
+            Debug.LogWarning($"SMOKE routeTimeScale corrected from {Time.timeScale:F2} to {RouteTimeScale:F2} " +
+                $"(correction {++routeSmokeScaleCorrections})");
+            SetRouteTimeScale(RouteTimeScale);
+        }
+
         var mission = MissionManager.Instance;
         var bus = mission != null ? mission.busController : Object.FindAnyObjectByType<BusController>();
         if (routeStartedAt <= 0f) routeStartedAt = Time.time;
@@ -1429,7 +1488,8 @@ public static class GameplaySmokeCheck
         if (Time.frameCount % 60 == 0)
             Debug.Log($"SMOKE routeServing index={routeStopIndex} t={served:F1}s dwell={dwell:F1}s " +
                 $"processing={mission.isProcessingStop} animations={PassengerManager.Instance?.HasServiceAnimations} " +
-                $"passengers={PassengerManager.Instance?.currentPassengers}");
+                $"passengers={PassengerManager.Instance?.currentPassengers} timeScale={Time.timeScale:F2} " +
+                $"delta={Time.deltaTime:F4} unscaledDelta={Time.unscaledDeltaTime:F4}");
     }
 
     /// <summary>
@@ -1817,6 +1877,7 @@ public static class GameplaySmokeCheck
     /// </summary>
     static void ResetRouteRunState()
     {
+        routeSmokeScaleCorrections = 0;
         routePhase = RoutePhaseBoot;
         routeStartedAt = 0f;
         routeBootLogAt = 0f;
