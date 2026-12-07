@@ -18,8 +18,8 @@ public class TrafficPerformanceTests
 
         Assert.That(quiet, Is.LessThan(daytime), "night traffic should be visibly lighter than midday");
         Assert.That(daytime, Is.LessThan(rush), "rush-hour traffic should be visibly denser than midday");
-        Assert.That(quiet, Is.GreaterThanOrEqualTo(12), "quiet hours retain a small traffic floor");
-        Assert.That(rush, Is.EqualTo(74), "rush hour stays within the 62% cap of a 120-car pool");
+        Assert.That(quiet, Is.GreaterThanOrEqualTo(12), "quiet hours retain a meaningful traffic floor");
+        Assert.That(rush, Is.EqualTo(84), "rush hour stays within the 70% cap of a 120-car pool");
     }
 
     [Test]
@@ -40,16 +40,16 @@ public class TrafficPerformanceTests
     public void ActiveFleetStaysWellBelowThePoolAtEveryHour()
     {
         Assert.That(TrafficPerformancePolicy.MinActiveFraction, Is.LessThan(TrafficPerformancePolicy.MaxActiveFraction));
-        Assert.That(TrafficPerformancePolicy.MaxActiveFraction, Is.LessThanOrEqualTo(0.62f),
-            "the old 0.92 of a 160-car pool put 147 bodies on the road");
+        Assert.That(TrafficPerformancePolicy.MaxActiveFraction, Is.LessThanOrEqualTo(0.70f),
+            "the active fleet stays well below the old 147 bodies on the road");
         Assert.That(TrafficPerformancePolicy.PoolSize(true), Is.LessThanOrEqualTo(120));
         Assert.That(TrafficPerformancePolicy.PoolSize(false), Is.LessThan(TrafficPerformancePolicy.PoolSize(true)));
         Assert.That(TrafficPerformancePolicy.MinActiveVehicles(true), Is.LessThanOrEqualTo(12));
         Assert.That(TrafficPerformancePolicy.MinActiveVehicles(false), Is.LessThan(TrafficPerformancePolicy.MinActiveVehicles(true)));
 
         int rushActive = Mathf.RoundToInt(TrafficPerformancePolicy.MaxActiveFraction * TrafficPerformancePolicy.PoolSize(true));
-        Assert.That(rushActive, Is.LessThanOrEqualTo(80),
-            "a rush-hour street must stay near half the old active fleet, not 147 cars");
+        Assert.That(rushActive, Is.LessThanOrEqualTo(84),
+            "a rush-hour street stays well below the old 147-car active fleet");
     }
 
     [Test]

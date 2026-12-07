@@ -227879,7 +227879,7 @@ MonoBehaviour:
   meshBuildBudgetMs: 6
   maxMsPerFrame: 0
   buildingsBuilt: 0
-  importedMappedBuildingChance: 0.55
+  importedMappedBuildingChance: 1
   maxImportedMappedBuildings: 120
   importedMappedTriangleBudget: 4000000
   enableProceduralFill: 1

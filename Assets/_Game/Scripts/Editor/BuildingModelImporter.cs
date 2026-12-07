@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using UnityEditor;
 using UnityEngine;
@@ -32,13 +33,14 @@ public static class BuildingModelImporter
     // One hero building can afford to be dense; skyscraper-02, the city-scene
     // dumps and the 1M-triangle high-rise are deliberately outside this band.
     const int MaxTriangles = 500000;
+    static readonly string[] SourceExtensions = { ".fbx", ".png", ".jpg", ".jpeg", ".tif", ".tga" };
 
     [InitializeOnLoadMethod]
     static void QueueInitialImport()
     {
         EditorApplication.delayCall += () =>
         {
-            if (!EditorApplication.isPlayingOrWillChangePlaymode && !File.Exists(CatalogPath)) Build();
+            if (!EditorApplication.isPlayingOrWillChangePlaymode && NeedsBuild()) Build();
         };
     }
 
@@ -63,10 +65,9 @@ public static class BuildingModelImporter
         var usedMaterials = new HashSet<string>(StringComparer.Ordinal);
         var fingerprints = new HashSet<string>(StringComparer.Ordinal);
 
-        var paths = new List<string>();
-        foreach (string path in Directory.GetFiles(Source, "*", SearchOption.TopDirectoryOnly))
-            if (Path.GetExtension(path).Equals(".fbx", StringComparison.OrdinalIgnoreCase))
-                paths.Add(path.Replace('\\', '/'));
+        var paths = EnumerateSourceFiles()
+            .Where(path => Path.GetExtension(path).Equals(".fbx", StringComparison.OrdinalIgnoreCase))
+            .ToList();
         paths.Sort(StringComparer.Ordinal);
 
         foreach (string path in paths)
@@ -240,6 +241,27 @@ public static class BuildingModelImporter
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
         Debug.Log($"[Buildings] Prepared {entries.Count} textured building models in '{Output}'.");
+    }
+
+    static bool NeedsBuild()
+    {
+        if (!File.Exists(CatalogPath)) return true;
+        DateTime builtAt = File.GetLastWriteTimeUtc(CatalogPath);
+        foreach (string path in EnumerateSourceFiles())
+            if (File.GetLastWriteTimeUtc(path) > builtAt) return true;
+        return false;
+    }
+
+    static IEnumerable<string> EnumerateSourceFiles()
+    {
+        if (!Directory.Exists(Source)) yield break;
+        foreach (string path in Directory.GetFiles(Source, "*", SearchOption.AllDirectories))
+        {
+            string extension = Path.GetExtension(path);
+            if (!SourceExtensions.Any(candidate => extension.Equals(candidate, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            yield return path.Replace('\\', '/');
+        }
     }
 
     static void StripNonBuildingComponents(GameObject visual)

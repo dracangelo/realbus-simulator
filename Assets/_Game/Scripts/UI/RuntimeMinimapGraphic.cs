@@ -160,7 +160,17 @@ public class RuntimeMinimapGraphic : MaskableGraphic
         roadCacheValid = true;
     }
 
-    void Update() { SetVerticesDirty(); }
+    void Update()
+    {
+        MissionManager activeMission = MissionManager.Instance;
+        if (activeMission != null)
+        {
+            mission = activeMission;
+            if (activeMission.busController != null) bus = activeMission.busController;
+        }
+        if (bus == null) bus = FindAnyObjectByType<BusController>();
+        SetVerticesDirty();
+    }
 
     // ── Path resolution ───────────────────────────────────────────────
 
@@ -179,21 +189,19 @@ public class RuntimeMinimapGraphic : MaskableGraphic
             {
                 var copy = new Vector3[live.Count];
                 for (int i = 0; i < live.Count; i++) copy[i] = live[i];
-                return copy;
+                return Decimate(copy, 1200);
             }
 
             Vector3[] built = activeMission.GetGuidancePathPoints();
-            if (built != null && built.Length >= 2) return built;
+            if (built != null && built.Length >= 2) return Decimate(built, 1200);
         }
 
-        BusRoute activeRoute = (activeMission != null && activeMission.currentRoute != null)
-            ? activeMission.currentRoute
-            : route != null ? route : (GameState.Instance != null ? GameState.Instance.selectedRoute : null);
+        BusRoute activeRoute = ResolveRoute();
         if (activeRoute != null)
         {
             activeRoute.EnsureWorldPathPoints();
             if (activeRoute.HasUsableWorldPath() && activeRoute.pathPoints != null && activeRoute.pathPoints.Length >= 2)
-                return activeRoute.pathPoints;
+                return Decimate(activeRoute.pathPoints, 1200);
         }
 
         // Imported routes can arrive with geodata but no pre-built world points (or the
@@ -260,8 +268,10 @@ public class RuntimeMinimapGraphic : MaskableGraphic
         MissionManager activeMission = mission != null ? mission : MissionManager.Instance;
         if (activeMission != null && activeMission.currentRoute != null)
             return activeMission.currentRoute;
+        if (GameState.Instance != null && GameState.Instance.selectedRoute != null)
+            return GameState.Instance.selectedRoute;
         if (route != null) return route;
-        return GameState.Instance != null ? GameState.Instance.selectedRoute : null;
+        return null;
     }
 
     Vector3[] ResolveStaticRoutePath(BusRoute activeRoute)
@@ -269,7 +279,7 @@ public class RuntimeMinimapGraphic : MaskableGraphic
         if (activeRoute == null) return null;
         if (activeRoute.EnsureWorldPathPoints() && activeRoute.HasUsableWorldPath() &&
             activeRoute.pathPoints != null && activeRoute.pathPoints.Length >= 2)
-            return activeRoute.pathPoints;
+            return Decimate(activeRoute.pathPoints, 1200);
         return ResolveFallback(activeRoute);
     }
 
@@ -282,7 +292,10 @@ public class RuntimeMinimapGraphic : MaskableGraphic
     Vector3[] ResolveFallback(BusRoute activeRoute)
     {
         if (activeRoute == null || GPSManager.Instance == null) return null;
-        if (fallbackPath != null && fallbackRoute == activeRoute) return fallbackPath;
+        if (fallbackPath != null && fallbackRoute == activeRoute &&
+            TryGetRouteAnchorWorld(activeRoute, out Vector3 currentAnchor) &&
+            (fallbackPath[0] - currentAnchor).sqrMagnitude <= 100f)
+            return fallbackPath;
 
         fallbackRoute = activeRoute;
         Vector3[] points = null;
@@ -307,6 +320,21 @@ public class RuntimeMinimapGraphic : MaskableGraphic
 
         fallbackPath = Decimate(points, 1200);
         return fallbackPath;
+    }
+
+    static bool TryGetRouteAnchorWorld(BusRoute activeRoute, out Vector3 world)
+    {
+        world = Vector3.zero;
+        if (activeRoute == null || GPSManager.Instance == null) return false;
+        if (activeRoute.geometryLatLonFlat != null && activeRoute.geometryLatLonFlat.Length >= 2)
+        {
+            world = GPSManager.Instance.GpsToWorld(activeRoute.geometryLatLonFlat[0], activeRoute.geometryLatLonFlat[1]);
+            return true;
+        }
+        if (activeRoute.stops == null || activeRoute.stops.Length == 0 || activeRoute.stops[0] == null)
+            return false;
+        world = GPSManager.Instance.GpsToWorld(activeRoute.stops[0].latitude, activeRoute.stops[0].longitude);
+        return true;
     }
 
     static Vector3[] Decimate(Vector3[] points, int maxPoints)
@@ -339,7 +367,7 @@ public class RuntimeMinimapGraphic : MaskableGraphic
     void DrawStops(VertexHelper vh, float radius, float yaw, Vector3 busPosition)
     {
         MissionManager activeMission = mission != null ? mission : MissionManager.Instance;
-        BusRoute activeRoute = activeMission != null && activeMission.currentRoute != null ? activeMission.currentRoute : route;
+        BusRoute activeRoute = ResolveRoute();
         int nextIndex = activeMission != null ? activeMission.currentStopIndex : 0;
 
         if (activeRoute != null && activeRoute.stops != null && GPSManager.Instance != null)

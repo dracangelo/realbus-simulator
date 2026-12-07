@@ -23,10 +23,11 @@ public static class TrafficPerformancePolicy
     // ── Active fleet ────────────────────────────────────────────────────────
     // The daily curve scales the active count between these fractions. The old
     // 0.50 floor left nearly the same number of cars on quiet streets as at rush
-    // hour. A 0.20 trough gives the clock a visible effect (about 30 of 120 at
-    // a very quiet hour, up to 74 at peak) within the existing performance cap.
-    public const float MinActiveFraction = 0.20f;
-    public const float MaxActiveFraction = 0.62f;
+    // hour. A 0.30 trough keeps ordinary streets populated (about 40 of 120 at
+    // a quiet hour, up to 84 at peak) while staying well below the old 147-body
+    // fleet that caused frame-time spikes.
+    public const float MinActiveFraction = 0.30f;
+    public const float MaxActiveFraction = 0.70f;
     public const int ImportedMinActiveVehicles = 12;
     public const int FallbackMinActiveVehicles = 8;
 

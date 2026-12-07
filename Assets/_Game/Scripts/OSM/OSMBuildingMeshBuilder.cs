@@ -140,8 +140,8 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
     bool loggedDepotOverlap;
 
     [Header("Imported building models")]
-    [Tooltip("Chance that a mapped OSM/Mapbox building footprint uses a downloaded model instead of an extruded mesh.")]
-    [Range(0f, 1f)] public float importedMappedBuildingChance = .55f;
+    [Tooltip("Chance of trying an imported model first for a mapped footprint. A failed fit or exhausted budget falls back to a generated building.")]
+    [Range(0f, 1f)] public float importedMappedBuildingChance = 1f;
     [Tooltip("Most downloaded models allowed on mapped footprints at once. Zero keeps mapped buildings procedural.")]
     [Min(0)] public int maxImportedMappedBuildings = 120;
     [Tooltip("Triangle budget for downloaded models on mapped footprints. The rest of the mapped city falls back to extruded meshes.")]
@@ -719,10 +719,9 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
 
     /// <summary>
     /// Mapped buildings normally become an extruded mesh on their real footprint.
-    /// With a downloaded catalog available, a deterministic share of those
-    /// footprints instead gets a textured prefab, fitted to the same mapped lot.
-    /// This is the "properly placed" pass: placement comes from the map data, and
-    /// the model is only the visual shell.
+    /// With a downloaded catalog available, the builder tries a textured prefab
+    /// first and falls back to the generated mesh when no model fits or the model
+    /// budget is full. Placement still comes from map data.
     /// </summary>
     GameObject CreateMappedBuildingObject(BuildingRecord record)
     {

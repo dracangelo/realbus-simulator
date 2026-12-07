@@ -107,6 +107,16 @@ public class OSMRoadMeshBuilder : MonoBehaviour
     [Min(0f)] public float shoulderWidth = 0.9f;
     public Color shoulderColor = new Color(0.32f, 0.28f, 0.23f, 1f);
 
+    [Header("Small Road Walkways")]
+    [Tooltip("Builds textured pedestrian walkways along residential, service and other local streets.")]
+    public bool generateSmallRoadSidewalks = true;
+    [Min(0.05f)] public float smallRoadKerbWidth = 0.2f;
+    [Min(0.05f)] public float smallRoadKerbHeight = 0.15f;
+    [Min(0.5f)] public float smallRoadSidewalkWidth = 1.5f;
+    [Min(0f)] public float sidewalkSurfaceLift = 0.015f;
+    [Tooltip("Leave this much room around intersections and road connections.")]
+    [Min(0f)] public float sidewalkJunctionClearanceMeters = 3f;
+
     [Header("State")]
     public bool roadsBuilt = false;
     public RoadSurfaceIndex SurfaceIndex { get; private set; }
@@ -143,6 +153,7 @@ public class OSMRoadMeshBuilder : MonoBehaviour
     private PhysicsMaterial runtimeRoadPhysicMaterial;
     private Material runtimeBoundaryMaterial;
     private Material runtimeShoulderMaterial;
+    private Material runtimeSidewalkMaterial;
     private static Texture2D runtimeAsphaltTexture;
     static bool loggedRoadMaterial;
 
@@ -416,12 +427,18 @@ public class OSMRoadMeshBuilder : MonoBehaviour
         if (renderRoadSurface && (drawCenterLines || generateRealisticLaneMarkings))
             BuildLaneMarkings(roadObj.transform, points, way, width);
 
-        if (generateRoadBoundaries && (includeServiceRoadBoundaries || way.GetRoadType() != "service"))
+        bool sidewalkRoad = ShouldGenerateSmallRoadSidewalks(way);
+        if (generateRoadBoundaries && (includeServiceRoadBoundaries || way.GetRoadType() != "service" || sidewalkRoad))
         {
-            BuildRoadBoundaries(points, width, way.id);
-            if (addPhysicalBoundaryColliders)
+            BuildRoadBoundaries(points, width, way.id,
+                sidewalkRoad ? smallRoadKerbWidth : (float?)null,
+                sidewalkRoad ? smallRoadKerbHeight : (float?)null);
+            if (addPhysicalBoundaryColliders && way.GetRoadType() != "service")
                 BuildPhysicalRoadBoundaries(roadObj.transform, sourcePoints, sourceNodeIds, data, width, way.id);
         }
+
+        if (sidewalkRoad)
+            BuildSmallRoadSidewalks(points, width, way.id);
 
         // A gravel verge under the kerb, drawn before the boundary so the raised kerb
         // sits on top. This is the roadside dirt/gravel detail between the asphalt and
@@ -1068,13 +1085,17 @@ public class OSMRoadMeshBuilder : MonoBehaviour
         lr.SetPositions(worldPts);
     }
 
-    void BuildRoadBoundaries(List<Vector3> points, float roadWidth, long wayId)
+    void BuildRoadBoundaries(List<Vector3> points, float roadWidth, long wayId,
+        float? widthOverride = null, float? heightOverride = null)
     {
         if (points == null || points.Count < 2) return;
 
+        float kerbWidth = Mathf.Max(0.05f, widthOverride ?? boundaryWidth);
+        float kerbHeight = Mathf.Max(0.01f, heightOverride ?? boundaryHeight);
         Vector3[] left = new Vector3[points.Count];
         Vector3[] right = new Vector3[points.Count];
-        float offset = roadWidth * .5f + Mathf.Max(0f, boundaryOffsetFromRoad);
+        float offset = roadWidth * .5f + Mathf.Max(0f, boundaryOffsetFromRoad) +
+                       (widthOverride.HasValue ? kerbWidth * .5f : 0f);
         for (int i = 0; i < points.Count; i++)
         {
             Vector3 forward = i == 0
@@ -1084,7 +1105,7 @@ public class OSMRoadMeshBuilder : MonoBehaviour
             if (forward.sqrMagnitude < .001f) forward = Vector3.forward;
             Vector3 side = RoadJoinOffset(points, i, offset);
             Vector3 basePoint = points[i];
-            basePoint.y = points[i].y + boundaryHeight;
+            basePoint.y = points[i].y + kerbHeight;
             left[i] = basePoint - side;
             right[i] = basePoint + side;
         }
@@ -1094,7 +1115,7 @@ public class OSMRoadMeshBuilder : MonoBehaviour
             for (int i = 1; i < edge.Length; i++)
                 foreach (var run in SurfaceIndex.ClearRuns(edge[i - 1], edge[i], wayId, Mathf.Max(2f, junctionOpeningMeters * .5f)))
                 {
-                    var mesh = BuildRoadSegmentMesh(new List<Vector3> { Vector3.Lerp(edge[i - 1], edge[i], run.x), Vector3.Lerp(edge[i - 1], edge[i], run.y) }, Mathf.Max(.1f, boundaryWidth));
+                    var mesh = BuildRoadSegmentMesh(new List<Vector3> { Vector3.Lerp(edge[i - 1], edge[i], run.x), Vector3.Lerp(edge[i - 1], edge[i], run.y) }, kerbWidth);
                     if (mesh != null) combine.Add(new CombineInstance { mesh = mesh, transform = Matrix4x4.identity });
                 }
         if (combine.Count == 0) return;
@@ -1120,6 +1141,92 @@ public class OSMRoadMeshBuilder : MonoBehaviour
         if (runtimeBoundaryMaterial.HasProperty("_Smoothness")) runtimeBoundaryMaterial.SetFloat("_Smoothness", .08f);
         if (runtimeBoundaryMaterial.HasProperty("_Metallic")) runtimeBoundaryMaterial.SetFloat("_Metallic", 0f);
         return runtimeBoundaryMaterial;
+    }
+
+    bool ShouldGenerateSmallRoadSidewalks(OSMWay way)
+    {
+        if (!generateSmallRoadSidewalks || way == null) return false;
+        switch (way.GetRoadType())
+        {
+            case "residential":
+            case "service":
+            case "unclassified":
+            case "living_street":
+            case "tertiary":
+            case "road":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    Material ResolveSidewalkMaterial()
+    {
+        if (pavementMaterial != null) return pavementMaterial;
+        if (runtimeSidewalkMaterial != null) return runtimeSidewalkMaterial;
+
+        runtimeSidewalkMaterial = Resources.Load<Material>("RoadModulesGenerated/MainRoadSidewalk");
+        if (runtimeSidewalkMaterial != null) return runtimeSidewalkMaterial;
+
+        runtimeSidewalkMaterial = ResolveBoundaryMaterial();
+        return runtimeSidewalkMaterial;
+    }
+
+    /// <summary>
+    /// Textured pedestrian strips for local streets. The mainroad pack is an
+    /// assembled street scene rather than a single reusable straight tile, so its
+    /// sidewalk finish is applied to road-following meshes. Junction clearance
+    /// keeps the strips from crossing the driveable opening.
+    /// </summary>
+    void BuildSmallRoadSidewalks(List<Vector3> points, float roadWidth, long wayId)
+    {
+        if (points == null || points.Count < 2 || SurfaceIndex == null) return;
+
+        float width = Mathf.Max(0.5f, smallRoadSidewalkWidth);
+        float centerOffset = roadWidth * 0.5f + Mathf.Max(0f, boundaryOffsetFromRoad) +
+                             Mathf.Max(0.05f, smallRoadKerbWidth) * 0.5f + width * 0.5f;
+        var combine = new List<CombineInstance>();
+        for (int sideSign = -1; sideSign <= 1; sideSign += 2)
+        {
+            var edge = new Vector3[points.Count];
+            for (int i = 0; i < points.Count; i++)
+            {
+                edge[i] = points[i] + RoadJoinOffsetSigned(points, i, centerOffset * sideSign);
+                edge[i].y += smallRoadKerbHeight + sidewalkSurfaceLift;
+            }
+
+            for (int i = 1; i < edge.Length; i++)
+            {
+                foreach (var run in SurfaceIndex.ClearRuns(edge[i - 1], edge[i], wayId,
+                             Mathf.Max(1f, sidewalkJunctionClearanceMeters)))
+                {
+                    Vector3 start = Vector3.Lerp(edge[i - 1], edge[i], run.x);
+                    Vector3 end = Vector3.Lerp(edge[i - 1], edge[i], run.y);
+                    Mesh mesh = BuildRoadSegmentMesh(new List<Vector3> { start, end }, width, 1, false);
+                    if (mesh == null) continue;
+
+                    // Repeat the source sidewalk tile at a human-scale paving size.
+                    Vector2[] uv = mesh.uv;
+                    for (int uvIndex = 0; uvIndex < uv.Length; uvIndex++) uv[uvIndex] *= 5f;
+                    mesh.uv = uv;
+                    combine.Add(new CombineInstance { mesh = mesh, transform = Matrix4x4.identity });
+                }
+            }
+        }
+
+        if (combine.Count == 0) return;
+        Mesh combined = new Mesh { name = "MainRoadSmallStreetSidewalks", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+        combined.CombineMeshes(combine.ToArray(), true, false);
+        foreach (var item in combine) Destroy(item.mesh);
+
+        GameObject sidewalk = new GameObject($"MainRoadSidewalks_{wayId}");
+        sidewalk.transform.SetParent(roadsParent.transform, false);
+        sidewalk.layer = roadLayer;
+        sidewalk.AddComponent<MeshFilter>().sharedMesh = combined;
+        MeshRenderer renderer = sidewalk.AddComponent<MeshRenderer>();
+        renderer.sharedMaterial = ResolveSidewalkMaterial();
+        renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        renderer.receiveShadows = true;
     }
 
     /// <summary>

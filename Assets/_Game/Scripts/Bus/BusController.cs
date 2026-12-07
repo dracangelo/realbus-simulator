@@ -642,11 +642,11 @@ public class BusController : MonoBehaviour
 
     public static float SafeSteeringLimit(float parkingAngle, float axleDistance, float speedKmh)
     {
-        // Limit commanded lateral acceleration to 0.3 g. Retain the full
+        // Limit commanded lateral acceleration to about 0.2 g. Retain the full
         // parking angle at walking speed instead of allowing 30-degree turns
         // at urban traffic speeds, which can overturn a tall bus.
         float speed = Mathf.Abs(speedKmh) / 3.6f;
-        float dynamicLimit = Mathf.Atan(3f * Mathf.Max(1f, axleDistance) / Mathf.Max(1f, speed * speed)) * Mathf.Rad2Deg;
+        float dynamicLimit = Mathf.Atan(2f * Mathf.Max(1f, axleDistance) / Mathf.Max(1f, speed * speed)) * Mathf.Rad2Deg;
         return Mathf.Min(Mathf.Abs(parkingAngle), dynamicLimit);
     }
 

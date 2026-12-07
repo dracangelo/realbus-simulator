@@ -104,8 +104,8 @@ public class ProceduralBuildingFill : MonoBehaviour
     public float mappedClearance = 6f;
 
     [Header("Imported building models")]
-    [Tooltip("Chance that a new infill slot uses a downloaded building model instead of a generated mesh.")]
-    [Range(0f, 1f)] public float importedBuildingChance = .65f;
+    [Tooltip("Chance of trying an imported model first for an infill slot. A failed fit or exhausted budget falls back to a generated building.")]
+    [Range(0f, 1f)] public float importedBuildingChance = 1f;
     [Tooltip("Most downloaded building instances allowed at once. Zero keeps the city generated-only.")]
     [Min(0)] public int maxImportedBuildings = 240;
     [Tooltip("Approximate triangle budget for downloaded buildings at once. Keeps hero models from becoming the whole city.")]

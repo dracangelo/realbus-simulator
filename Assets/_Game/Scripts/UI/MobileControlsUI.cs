@@ -19,6 +19,7 @@ public class MobileControlsUI : MonoBehaviour
     public float tiltSensitivity = 2f;
     [Range(0.25f, 1.5f)] public float steeringSensitivity = 1f;
     [Range(0f, 0.3f)] public float steeringDeadZone = 0.06f;
+    [Range(0.2f, 1f)] public float buttonSteeringScale = 0.5f;
     bool accelerating, braking, left, right;
 
     void Start()
@@ -212,6 +213,7 @@ public class MobileControlsUI : MonoBehaviour
             if (busController == null) return;
         }
         float steering = (right ? 1f : 0f) - (left ? 1f : 0f);
+        if (controlScheme == ControlScheme.Buttons) steering *= buttonSteeringScale;
         if (controlScheme == ControlScheme.SteeringWheel) steering = steeringWheel != null ? steeringWheel.Value : 0f;
         if (controlScheme == ControlScheme.Tilt)
         {

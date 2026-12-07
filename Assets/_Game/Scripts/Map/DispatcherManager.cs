@@ -40,10 +40,10 @@ public class DispatcherManager : MonoBehaviour
 
     static readonly DispatchDriver[] DriverRoster =
     {
-        new DispatchDriver("drv-asha", "Asha Mwangi"),
-        new DispatchDriver("drv-kamau", "Kamau Njoroge"),
-        new DispatchDriver("drv-zawadi", "Zawadi Otieno"),
-        new DispatchDriver("drv-baraka", "Baraka Mushi")
+        new DispatchDriver("drv-asha", "Driver 01"),
+        new DispatchDriver("drv-kamau", "Driver 02"),
+        new DispatchDriver("drv-zawadi", "Driver 03"),
+        new DispatchDriver("drv-baraka", "Driver 04")
     };
 
     public static DispatcherManager Instance { get; private set; }
@@ -190,7 +190,7 @@ public class DispatcherManager : MonoBehaviour
         if (bus == null || bus.drivablePrefab == null || !fleet.IsBusOwned(bus)) return "Choose an owned, driveable bus.";
         if (string.IsNullOrWhiteSpace(GetDriverName(draft.driverId))) return "Choose an available driver.";
         if (float.IsNaN(draft.fareKES) || float.IsInfinity(draft.fareKES) || draft.fareKES < 1f || draft.fareKES > 2000f)
-            return "Set a fare between KES 1 and KES 2,000.";
+            return "Set a fare between $1 and $2,000.";
         if (float.IsNaN(draft.departureTimeMinutes) || float.IsInfinity(draft.departureTimeMinutes) ||
             draft.departureTimeMinutes < 0f || draft.departureTimeMinutes >= 1440f)
             return "Set a departure time within the service day.";

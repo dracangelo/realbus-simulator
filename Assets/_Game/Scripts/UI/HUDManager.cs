@@ -10,8 +10,8 @@ using UnityEngine.UI;
 ///
 /// The look is deliberately "transit cockpit": a dark slate glass surface, an
 /// amber LED destination sign, a route roundel and an instrument-cluster speed
-/// dial, with a live route minimap whose line is the road still to drive. It is
-/// meant to read like the cab of a real bus rather than a generic racing overlay.
+/// dial. It is meant to read like the cab of a real bus rather than a generic
+/// racing overlay.
 /// </summary>
 public class HUDManager : MonoBehaviour
 {
@@ -29,7 +29,6 @@ public class HUDManager : MonoBehaviour
 
     Canvas canvas;
     GameObject safeRoot;
-    GameObject minimapPanel;
     TextMeshProUGUI speedText, gearText, nextStopText, etaText, guidanceText, scheduleText;
     TextMeshProUGUI passengerText, fuelText, temperatureText, gradeText;
     TextMeshProUGUI destinationText, routeBadgeText, routeNameText, clockText, weatherText;
@@ -196,8 +195,6 @@ public class HUDManager : MonoBehaviour
             UpdateAmbientReadout();
         }
 
-        if (UnityEngine.InputSystem.Keyboard.current != null && UnityEngine.InputSystem.Keyboard.current.mKey.wasPressedThisFrame)
-            ToggleMinimap();
     }
 
     void UpdateIndicatorLamps()
@@ -274,12 +271,6 @@ public class HUDManager : MonoBehaviour
         scheduleText.text = icon + " " + StatusLabel(status).ToUpperInvariant();
         schedulePill.color = UITheme.WithAlpha(StatusColor(status), 0.9f);
         if (renderedStopCount != count) { BuildStopMarkers(count); renderedStopCount = count; }
-    }
-
-    public void ToggleMinimap()
-    {
-        if (minimapPanel != null)
-            minimapPanel.SetActive(!minimapPanel.activeSelf);
     }
 
     public static string FormatGear(int gear) { return gear < 0 ? "R" : gear == 0 ? "D" : (gear + 1).ToString(); }
@@ -361,14 +352,13 @@ public class HUDManager : MonoBehaviour
         safeRoot = new GameObject("SafeArea", typeof(RectTransform), typeof(SafeAreaFitter)); safeRoot.transform.SetParent(c.transform, false);
 
         BuildNavigationCard();
-        BuildRouteMinimap();
         BuildDestinationSign();
         BuildNavigationBanner();
         BuildSpeedCluster();
         BuildVitalsPanel();
     }
 
-    // ── Left: route card and fixed route overview ─────────────────────
+    // ── Left: route card ──────────────────────────────────────────────
     void BuildNavigationCard()
     {
         RectTransform mapPanel = Panel("NavigationCard", safeRoot.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(470f, 96f), new Vector2(20f, -20f));
@@ -398,34 +388,6 @@ public class HUDManager : MonoBehaviour
     }
 
     // ── Top-centre: amber LED destination sign ────────────────────────
-    void BuildRouteMinimap()
-    {
-        RectTransform panel = CirclePanel("RouteMinimap", safeRoot.transform,
-            new Vector2(0f, 1f), new Vector2(0f, 1f), 220f, new Vector2(20f, -130f), UITheme.BusAmber);
-        minimapPanel = panel.gameObject;
-
-        GameObject mapObject = new GameObject("StaticRouteLine", typeof(RectTransform), typeof(RuntimeMinimapGraphic));
-        mapObject.transform.SetParent(panel, false);
-        RectTransform mapRect = mapObject.GetComponent<RectTransform>();
-        mapRect.anchorMin = Vector2.zero;
-        mapRect.anchorMax = Vector2.one;
-        mapRect.offsetMin = new Vector2(3f, 3f);
-        mapRect.offsetMax = new Vector2(-3f, -3f);
-
-        RuntimeMinimapGraphic map = mapObject.GetComponent<RuntimeMinimapGraphic>();
-        map.bus = bus;
-        map.mission = mission;
-        map.route = GameState.Instance != null ? GameState.Instance.selectedRoute : null;
-        map.staticRouteOverview = true;
-        map.rotateWithHeading = false;
-        map.color = new Color(0.025f, 0.04f, 0.055f, 0.97f);
-        map.routeColor = UITheme.Accent;
-        map.stopColor = UITheme.TextPrimary;
-        map.busColor = UITheme.BusAmber;
-        map.ringColor = new Color(1f, 1f, 1f, 0.12f);
-        map.raycastTarget = false;
-    }
-
     void BuildDestinationSign()
     {
         RectTransform sign = Panel("DestinationSign", safeRoot.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(600f, 72f), new Vector2(0f, -18f));

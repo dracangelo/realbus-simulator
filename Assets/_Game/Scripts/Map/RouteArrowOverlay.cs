@@ -430,7 +430,7 @@ public class RouteArrowOverlay : MonoBehaviour
         dir.y = 0f;
         if (dir.sqrMagnitude < 0.01f) dir = Vector3.forward;
 
-        stopPos.y = RoadSurfaceY() + hoverHeight + beaconHoverHeight;
+        stopPos.y = ResolveSurfaceY(stopPos) + hoverHeight + beaconHoverHeight;
 
         beacon.root.transform.SetPositionAndRotation(
             stopPos,
@@ -447,7 +447,7 @@ public class RouteArrowOverlay : MonoBehaviour
     {
         if (alpha <= 0.005f) { a.root.SetActive(false); return; }
 
-        pos.y = RoadSurfaceY() + hoverHeight;
+        pos.y = Mathf.Max(RoadSurfaceY(), pos.y) + hoverHeight;
         dir.y = 0f;
         if (dir.sqrMagnitude < 0.01f) dir = Vector3.forward;
 
@@ -486,6 +486,34 @@ public class RouteArrowOverlay : MonoBehaviour
         return roads.roadYOffset + (roads.useRoadModelInstances ? roads.roadModelSurfaceLift : 0f);
     }
 
+    /// <summary>
+    /// Uses the active route's elevation where it is available, with the builder's
+    /// flat-road height as a fallback for routes that only contain GPS stops. This
+    /// keeps arrows above roads on both flat and elevation-baked cities.
+    /// </summary>
+    float ResolveSurfaceY(Vector3 position)
+    {
+        float surfaceY = Mathf.Max(RoadSurfaceY(), position.y);
+        if (cachedPath.Count < 2) return surfaceY;
+
+        float bestSqr = 50f * 50f;
+        for (int i = 0; i < cachedPath.Count - 1; i++)
+        {
+            Vector3 a = cachedPath[i];
+            Vector3 b = cachedPath[i + 1];
+            a.y = b.y = position.y;
+            float lengthSqr = (b - a).sqrMagnitude;
+            float t = lengthSqr > 0.001f ? Mathf.Clamp01(Vector3.Dot(position - a, b - a) / lengthSqr) : 0f;
+            Vector3 point = Vector3.Lerp(cachedPath[i], cachedPath[i + 1], t);
+            Vector3 flatPoint = point; flatPoint.y = position.y;
+            float sqr = (flatPoint - position).sqrMagnitude;
+            if (sqr >= bestSqr) continue;
+            bestSqr = sqr;
+            surfaceY = Mathf.Max(surfaceY, point.y);
+        }
+        return surfaceY;
+    }
+
     float ComputeAlpha(float dist)
     {
         if (dist < fadeInMeters)  return dist / fadeInMeters;
@@ -522,6 +550,7 @@ public class RouteArrowOverlay : MonoBehaviour
 
         int idx  = Mathf.Clamp(mission.currentStopIndex, 0, route.stops.Length - 1);
         var stop = route.stops[idx];
+        if (stop == null) return false;
         var gps  = GPSManager.Instance;
         if (gps == null) return false;
 

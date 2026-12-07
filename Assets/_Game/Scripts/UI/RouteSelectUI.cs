@@ -325,7 +325,7 @@ public class RouteSelectUI : MonoBehaviour
             () => StepDispatchBus(-1), () => StepDispatchBus(1));
         AddDispatchRow(dispatcherSheet, "DRIVER", .54f, out dispatchDriverValue,
             () => StepDispatchDriver(-1), () => StepDispatchDriver(1));
-        AddDispatchRow(dispatcherSheet, "FARE · KES", .41f, out dispatchFareValue,
+        AddDispatchRow(dispatcherSheet, "FARE · $", .41f, out dispatchFareValue,
             () => AdjustDispatchFare(-5f), () => AdjustDispatchFare(5f));
         AddDispatchRow(dispatcherSheet, "DEPARTURE", .28f, out dispatchDepartureValue,
             () => AdjustDispatchDeparture(-15f), () => AdjustDispatchDeparture(15f));
@@ -455,7 +455,7 @@ public class RouteSelectUI : MonoBehaviour
             : "NO OWNED BUS";
         IReadOnlyList<DispatchDriver> drivers = DispatcherManager.EnsureExists().Drivers;
         dispatchDriverValue.text = drivers.Count > 0 ? drivers[dispatchDriverIndex].displayName : "NO DRIVER";
-        dispatchFareValue.text = $"KES {dispatchDraft.fareKES:0}";
+        dispatchFareValue.text = $"${dispatchDraft.fareKES:0}";
         int hour = Mathf.FloorToInt(dispatchDraft.departureTimeMinutes / 60f) % 24;
         int minute = Mathf.FloorToInt(dispatchDraft.departureTimeMinutes % 60f);
         int hour12 = hour % 12;
