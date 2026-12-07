@@ -444,14 +444,13 @@ public class LiveCityStreamer : MonoBehaviour
     {
         int roll = (int)(seed % 100);
         LiveCityCatalog.Kind kind;
-        // Vegetation first, because it is what makes a street look lived in:
-        // 52% Trees, 36% Plants/Shrubs (lush tropical look), then street furniture.
-        // Street lights and road signs take a configurable share of the kerb
-        // samples so a street has furniture without turning into a sign farm.
+        // Keep greenery as the dominant street dressing while reserving a visible
+        // share for walkers. They are capped and only spawned inside the near ring.
+        // Street lights and road signs take a configurable share of kerb samples.
         int lightEnd = Mathf.Min(96, 89 + Mathf.Clamp(streetLightPercent, 0, 20));
         int signEnd = Mathf.Min(97, lightEnd + Mathf.Clamp(roadSignPercent, 0, 20));
-        if (roll < 52) kind = LiveCityCatalog.Kind.Tree;
-        else if (roll < 88) kind = LiveCityCatalog.Kind.Plant;
+        if (roll < 50) kind = LiveCityCatalog.Kind.Tree;
+        else if (roll < 84) kind = LiveCityCatalog.Kind.Plant;
         else if (roll < 89) kind = LiveCityCatalog.Kind.Pedestrian;
         else if (roll < lightEnd) kind = LiveCityCatalog.Kind.StreetLight;
         else if (roll < signEnd) kind = LiveCityCatalog.Kind.RoadSign;

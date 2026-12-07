@@ -654,12 +654,10 @@ public class SceneBootstrap : MonoBehaviour
             timeSystem = go.AddComponent<TimeOfDaySystem>();
             timeSystem.skyController = skyController;
             timeSystem.directionalSun = RenderSettings.sun != null ? RenderSettings.sun : FindDirectionalSun();
-            // A 1:1 mission clock makes a 24-hour day last 24 real hours, so the sky
-            // looked pinned for an entire session. The world clock now runs a visible
-            // compressed day from the timetable's opening hour; the timetable itself
-            // is untouched and still owns stop punctuality.
+            // The world clock runs independently from the mission timetable, with a
+            // slower cycle so daylight and night both have time to read naturally.
             timeSystem.followScheduleManager = false;
-            timeSystem.dayLengthRealMinutes = 30f;
+            timeSystem.dayLengthRealMinutes = 120f;
         }
         fogController.timeOfDay = timeSystem;
 

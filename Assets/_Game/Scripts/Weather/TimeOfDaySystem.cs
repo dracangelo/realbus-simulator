@@ -13,8 +13,8 @@ public class TimeOfDaySystem : MonoBehaviour
     public bool followScheduleManager = false;
     [Tooltip("Advance the world clock. Turning this off pins the sky to currentTimeMinutes without touching the mission schedule.")]
     public bool advanceTimeAutomatically = true;
-    [Tooltip("Real minutes for one full 24-hour world day when not following the mission schedule. 30 minutes gives a sunrise-to-sunrise cycle a player can actually see; 0 falls back to secondsPerGameMinute.")]
-    public float dayLengthRealMinutes = 30f;
+    [Tooltip("Real minutes for one full 24-hour world day when not following the mission schedule. 0 falls back to secondsPerGameMinute.")]
+    public float dayLengthRealMinutes = 120f;
     public float startTimeMinutes = 480f;
     public float currentTimeMinutes = 480f;
     [Tooltip("Legacy 1 game minute = N real seconds rate. Only used when dayLengthRealMinutes is 0.")]
@@ -61,6 +61,8 @@ public class TimeOfDaySystem : MonoBehaviour
     BusController _interiorLightBus;
 
     public bool IsNight { get; private set; }
+    /// <summary>Artificial light demand, fading in below the horizon and out at dawn.</summary>
+    public float ArtificialLightFactor { get; private set; }
     public float DayPhase01 { get; private set; }
     /// <summary>How much of the day's shadow survives the cloud (1 clear, 0.12 overcast).</summary>
     public float WeatherShadowScale { get; private set; } = 1f;
@@ -109,8 +111,8 @@ public class TimeOfDaySystem : MonoBehaviour
     }
 
     /// <summary>
-    /// Real seconds per game minute for a configured day length. A 30 minute day
-    /// runs 1.25 seconds per game minute; falling back to 0 keeps the old explicit
+    /// Real seconds per game minute for a configured day length. A 120 minute day
+    /// runs 5 seconds per game minute; falling back to 0 keeps the old explicit
     /// rate for scenes and tests that authored one.
     /// </summary>
     public static float SecondsPerGameMinuteFor(float dayLengthRealMinutes, float fallbackSecondsPerGameMinute)
@@ -243,6 +245,7 @@ public class TimeOfDaySystem : MonoBehaviour
         DayPhase01 = Mathf.Clamp01((wrappedMinutes - sunriseMinutes) / daylightSpan);
         IsNight = wrappedMinutes < sunriseMinutes || wrappedMinutes >= sunsetMinutes;
         SunElevationDegrees = SunElevationAt(wrappedMinutes, sunriseMinutes, sunsetMinutes, noonSunElevation, midnightSunElevation);
+        ArtificialLightFactor = ArtificialLightFactorFor(SunElevationDegrees);
 
         // Azimuth keeps travelling after sunset instead of snapping back east, so the
         // moon (which sits opposite the sun) crosses the sky in one sweep too.
@@ -269,15 +272,18 @@ public class TimeOfDaySystem : MonoBehaviour
             directionalSun.shadowStrength = GetShadowStrength() * WeatherShadowScale;
         }
 
-        ApplyManagedLights(streetLights, IsNight, nightStreetLightIntensity);
-        ApplyManagedLights(busHeadLights, IsNight, nightHeadlightIntensity);
-        ApplyManagedLights(busInteriorLights, IsNight, nightInteriorIntensity);
+        ApplyManagedLights(streetLights, ArtificialLightFactor, nightStreetLightIntensity);
+        ApplyManagedLights(busHeadLights, ArtificialLightFactor, nightHeadlightIntensity);
+        ApplyManagedLights(busInteriorLights, ArtificialLightFactor, nightInteriorIntensity);
         ApplyManagedObjects(streetLightObjects, IsNight);
         ApplyManagedObjects(busHeadLightObjects, IsNight);
         ApplyManagedObjects(busInteriorLightObjects, IsNight);
     }
 
-    void ApplyManagedLights(Light[] lights, bool active, float targetIntensity)
+    public static float ArtificialLightFactorFor(float sunElevationDegrees)
+        => 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-6f, 6f, sunElevationDegrees));
+
+    void ApplyManagedLights(Light[] lights, float factor, float targetIntensity)
     {
         if (lights == null)
             return;
@@ -288,9 +294,10 @@ public class TimeOfDaySystem : MonoBehaviour
             if (lightRef == null)
                 continue;
 
-            lightRef.enabled = active;
-            if (active)
-                lightRef.intensity = targetIntensity;
+            bool active = factor > 0.005f;
+            if (lightRef.enabled != active) lightRef.enabled = active;
+            float intensity = targetIntensity * factor;
+            if (Mathf.Abs(lightRef.intensity - intensity) > 0.01f) lightRef.intensity = intensity;
         }
     }
 
@@ -336,7 +343,7 @@ public class TimeOfDaySystem : MonoBehaviour
         busInteriorLights = authoredLights.ToArray();
         // The scene may already be past Start when the selected bus is replaced.
         // Apply the current phase immediately so it never flashes on in daylight.
-        ApplyManagedLights(busInteriorLights, IsNight, nightInteriorIntensity);
+        ApplyManagedLights(busInteriorLights, ArtificialLightFactor, nightInteriorIntensity);
     }
 
     Light CreateCabinFillLight(Transform busRoot, string lightName, Vector3 localPosition)
@@ -351,7 +358,8 @@ public class TimeOfDaySystem : MonoBehaviour
         lightRef.intensity = nightInteriorIntensity;
         lightRef.range = 5.5f;
         lightRef.shadows = LightShadows.None;
-        lightRef.enabled = IsNight;
+        lightRef.enabled = ArtificialLightFactor > 0.005f;
+        lightRef.intensity = nightInteriorIntensity * ArtificialLightFactor;
         return lightRef;
     }
 
@@ -365,6 +373,19 @@ public class TimeOfDaySystem : MonoBehaviour
             var lightRef = allLights[i];
             if (lightRef == null || lightRef == directionalSun)
                 continue;
+
+            // StreetLightManager owns generated road lamps and limits active lights
+            // to the camera radius. Do not capture their LampHead children here.
+            bool generatedStreetLight = false;
+            for (Transform ancestor = lightRef.transform; ancestor != null; ancestor = ancestor.parent)
+            {
+                if (ancestor.name.StartsWith("StreetLight_", System.StringComparison.Ordinal))
+                {
+                    generatedStreetLight = true;
+                    break;
+                }
+            }
+            if (generatedStreetLight) continue;
 
             string lower = lightRef.name.ToLowerInvariant();
             for (int tokenIndex = 0; tokenIndex < nameTokens.Length; tokenIndex++)

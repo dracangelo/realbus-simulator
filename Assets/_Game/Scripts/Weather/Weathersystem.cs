@@ -37,17 +37,17 @@ public class WeatherSystem : MonoBehaviour
 
     [Header("Transition")]
     public float transitionSpeed = 0.5f; // legacy tuning value
-    public float transitionMinSeconds = 45f;
-    public float transitionMaxSeconds = 90f;
+    public float transitionMinSeconds = 120f;
+    public float transitionMaxSeconds = 240f;
 
     [Header("Weather Cycle")]
     [Tooltip("Keep the weather moving after the first state. Off pins it until something calls ApplyWeather/TransitionWeather.")]
     public bool advanceWeatherAutomatically = true;
     [Tooltip("How long a state holds before the next change, in real seconds.")]
-    public float weatherHoldMinSeconds = 90f;
-    public float weatherHoldMaxSeconds = 240f;
-    [Tooltip("The first change after an offline/simulated start. Short enough that a normal drive sees the sky move.")]
-    public float simulatedFirstChangeSeconds = 45f;
+    public float weatherHoldMinSeconds = 480f;
+    public float weatherHoldMaxSeconds = 900f;
+    [Tooltip("Delay before the first change after an offline/simulated start.")]
+    public float simulatedFirstChangeSeconds = 180f;
 
     [Header("Controllers — assign in Inspector")]
     public RainController rainController;

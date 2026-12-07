@@ -530,6 +530,10 @@ public class VehiclePool : MonoBehaviour
             spline.vehicleWidth = modelWidth;
             spline.vehicleLength = modelSize.y;
 
+            var lamps = go.GetComponent<TrafficVehicleLamps>();
+            if (lamps == null) lamps = go.AddComponent<TrafficVehicleLamps>();
+            lamps.Configure(modelWidth, modelSize.y);
+
             if (picked.type == AIVehicleController.VehicleType.Bus)
             {
                 busesCreated++;

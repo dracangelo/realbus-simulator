@@ -194,7 +194,11 @@ public class SkyEnvironmentController : MonoBehaviour
 
     /// <summary>Moonlight: only at night, and muted by thick cloud.</summary>
     public static float MoonIntensityFor(bool isNight, float cloudCoverage, float fullIntensity)
-        => isNight ? Mathf.Max(0f, fullIntensity) * Mathf.Lerp(1f, 0.15f, Mathf.Clamp01(cloudCoverage)) : 0f;
+        => MoonIntensityFor(isNight ? 1f : 0f, cloudCoverage, fullIntensity);
+
+    /// <summary>Moonlight fades with the twilight band instead of appearing at one clock minute.</summary>
+    public static float MoonIntensityFor(float nightFactor, float cloudCoverage, float fullIntensity)
+        => Mathf.Clamp01(nightFactor) * Mathf.Max(0f, fullIntensity) * Mathf.Lerp(1f, 0.15f, Mathf.Clamp01(cloudCoverage));
 
     /// <summary>
     /// Cloud colour: white by day, blue-grey at night, warmed by the sun during the
@@ -420,7 +424,7 @@ public class SkyEnvironmentController : MonoBehaviour
 
         var clock = TimeOfDaySystem.Instance;
         float daylight = clock != null ? clock.GetDaylightFactor() : 0.75f;
-        bool isNight = clock != null && clock.IsNight;
+        float nightFactor = clock != null ? clock.ArtificialLightFactor : 0f;
         float sunElevation = clock != null ? clock.SunElevationDegrees : 45f;
         Color skyTint = clock != null ? clock.GetSkyTint() : Color.white;
         Vector3 toSun = clock != null ? clock.GetSunDirection() : Vector3.up;
@@ -430,7 +434,7 @@ public class SkyEnvironmentController : MonoBehaviour
         cloudCoverage = Mathf.Lerp(cloudCoverage, targetCloudCoverage, blend);
         float darkness = Mathf.Lerp(0f, cloudDarkness, blend);
         currentMoonIntensity = Mathf.Lerp(currentMoonIntensity,
-            MoonIntensityFor(isNight, cloudCoverage, moonIntensity), blend);
+            MoonIntensityFor(nightFactor, cloudCoverage, moonIntensity), blend);
         starVisibility = Mathf.Lerp(starVisibility,
             StarVisibilityFor(sunElevation, starFadeSunElevation, cloudCoverage), blend);
         skyExposure = Mathf.Lerp(skyExposure,

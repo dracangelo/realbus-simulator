@@ -19,6 +19,7 @@ public class BusController : MonoBehaviour
     float mobileThrottle, mobileBrake, mobileSteering;
     float shiftCooldown;
     private float currentSteerAngle = 0f;
+    float[] absBrakePressure;
 
     [Header("Weight & Dynamics")]
     public float centerOfMassY = 1.6f;
@@ -479,10 +480,21 @@ public class BusController : MonoBehaviour
         // engine's rev limit, which is not how the bus is geared.
         throttle *= transmissionData.ThrottleFactorAtSpeed(currentSpeedKmh);
         bool driveAllowed = !parkingBrakeActive && !ServiceBrakeInterlock && !FuelDepleted && brakeInput <= 0f;
+        float launchTraction = 1f;
         foreach (var wheel in driveWheels)
         {
             if (wheel == null) continue;
-            wheel.motorTorque = driveAllowed ? torque * throttle : 0f;
+            float traction = 1f;
+            if (driveAllowed && throttle > 0f && DriverAssistsActive &&
+                wheel.GetGroundHit(out WheelHit hit) && Mathf.Abs(hit.forwardSlip) > 0.25f)
+            {
+                // Reduce torque only on the wheel that is spinning. This keeps a
+                // low-grip wheel from wasting engine torque while leaving the
+                // other driven wheels available to pull the bus away.
+                traction = Mathf.Lerp(1f, 0.25f, Mathf.InverseLerp(0.25f, 0.85f, Mathf.Abs(hit.forwardSlip)));
+            }
+            launchTraction = Mathf.Min(launchTraction, traction);
+            wheel.motorTorque = driveAllowed ? torque * throttle * traction : 0f;
         }
 
         // Heavy buses use a torque converter to provide strong launch torque.
@@ -492,7 +504,7 @@ public class BusController : MonoBehaviour
         {
             float fade = 1f - currentSpeedKmh / 6f;
             float direction = transmissionData.currentGear < 0 ? -1f : 1f;
-            rb.AddForce(transform.forward * (direction * rb.mass * launchAssistAcceleration * throttle * fade), ForceMode.Force);
+            rb.AddForce(transform.forward * (direction * rb.mass * launchAssistAcceleration * throttle * fade * launchTraction), ForceMode.Force);
         }
     }
 
@@ -543,15 +555,33 @@ public class BusController : MonoBehaviour
     {
         int count = CountWheels(allWheels);
         if (count == 0) return;
-        float baseBrake = maxBrakeTorque * (ServiceBrakeInterlock ? 1f : Mathf.Max(Mathf.Clamp01(brakeInput), Mathf.Clamp01(AssistBrakeFloor))) * brakeEffectiveness / count;
-        foreach (var wheel in allWheels)
+        if (absBrakePressure == null || absBrakePressure.Length != allWheels.Length)
         {
+            absBrakePressure = new float[allWheels.Length];
+            for (int i = 0; i < absBrakePressure.Length; i++) absBrakePressure[i] = 1f;
+        }
+        float baseBrake = maxBrakeTorque * (ServiceBrakeInterlock ? 1f : Mathf.Max(Mathf.Clamp01(brakeInput), Mathf.Clamp01(AssistBrakeFloor))) * brakeEffectiveness / count;
+        for (int i = 0; i < allWheels.Length; i++)
+        {
+            WheelCollider wheel = allWheels[i];
             if (wheel == null) continue;
-            bool locked = currentSpeedKmh > 5f && wheel.GetGroundHit(out WheelHit hit)
-                && (Mathf.Abs(hit.forwardSlip) > 0.3f || Mathf.Abs(wheel.rpm) < 5f);
-            wheel.brakeTorque = baseBrake * (locked ? 0.8f : 1f);
+            float pressureTarget = 1f;
+            if (DriverAssistsActive && baseBrake > 0f && currentSpeedKmh > 5f && wheel.GetGroundHit(out WheelHit hit))
+            {
+                float slip = Mathf.Abs(hit.forwardSlip);
+                if (slip > 0.28f)
+                    pressureTarget = Mathf.Lerp(1f, 0.55f, Mathf.InverseLerp(0.28f, 0.8f, slip));
+            }
+            // ABS releases pressure quickly when a tyre starts to lock, then
+            // reapplies it more slowly as the tyre regains grip.
+            float pressureRate = pressureTarget < absBrakePressure[i] ? 18f : 3.5f;
+            absBrakePressure[i] = Mathf.MoveTowards(absBrakePressure[i], pressureTarget,
+                pressureRate * Time.fixedDeltaTime);
+            wheel.brakeTorque = baseBrake * absBrakePressure[i];
         }
     }
+
+    bool DriverAssistsActive => SettingsManager.Instance == null || SettingsManager.Instance.Current.drivingAssists;
 
     void ApplyRetarder()
     {

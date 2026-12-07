@@ -52,7 +52,7 @@ public class VisualQualityController : MonoBehaviour
     void ConfigureSharpness()
     {
         int tier = QualitySettings.GetQualityLevel();
-        int sharpTier = Application.isMobilePlatform ? 3 : 2;
+        int sharpTier = 3;
         if (tier < sharpTier) return;
 
         // 0 = full resolution. The old master-texture limit path could still be left
@@ -64,18 +64,10 @@ public class VisualQualityController : MonoBehaviour
         if (forceAniso && QualitySettings.anisotropicFiltering != AnisotropicFiltering.ForceEnable)
             QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable;
 
-        // Medium and up already pay for real shadows; a desktop GPU can also afford
-        // the 4x MSAA those tiers ask for. Without this, choosing Medium left every
-        // kerb and window edge stair-stepped while the rest of the tier looked fine.
+        // Keep Medium cheap. High and above already request 4x MSAA; forcing it on
+        // Medium added fill cost to a city scene without changing the selected tier.
         if (!Application.isMobilePlatform && QualitySettings.antiAliasing < 4)
             QualitySettings.antiAliasing = 4;
-
-        // Enhance Level of Detail distances: prevent premature box-proxy pop-in and keep high-poly meshes sharp.
-        float targetLodBias = Application.isMobilePlatform
-            ? (tier >= 3 ? 1.5f : 1.25f)
-            : (tier >= 3 ? 2.0f : 1.6f);
-        if (QualitySettings.lodBias < targetLodBias)
-            QualitySettings.lodBias = targetLodBias;
 
         if (QualitySettings.maximumLODLevel != 0)
             QualitySettings.maximumLODLevel = 0;

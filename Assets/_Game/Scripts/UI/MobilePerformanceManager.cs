@@ -14,6 +14,11 @@ public class MobilePerformanceManager : MonoBehaviour
     float nextThermalPoll;
     float goodPerformanceSeconds;
     float lowMemoryModeUntil;
+    int adaptiveQualityLevel = -1;
+    float adaptiveQualityScale = 1f;
+    float baseLodBias = 1f;
+    float baseShadowDistance;
+    int baseAntiAliasing;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     static void Bootstrap() { EnsureExists(); }
@@ -48,13 +53,13 @@ public class MobilePerformanceManager : MonoBehaviour
     public void EnterLowMemoryMode(float seconds = 45f)
     {
         lowMemoryModeUntil = Time.unscaledTime + Mathf.Max(10f, seconds);
-        Application.targetFrameRate = 30; SetResolutionScale(0.65f);
+        Application.targetFrameRate = 30;
+        ApplyAdaptiveScale(0.65f);
     }
 
     /// <summary>
-    /// Dynamic resolution is a phone thermal tool. In the editor and on desktop it
-    /// used to keep shrinking the render buffer whenever the frame rate dipped,
-    /// which made the game view soft for no thermal reason at all.
+    /// Buffer scaling is available on mobile builds. Editor and desktop builds keep
+    /// their resolution sharp and use the adaptive LOD, shadow and MSAA budget instead.
     /// </summary>
     public static bool AdaptiveScalingSupported => Application.isMobilePlatform;
 
@@ -63,28 +68,66 @@ public class MobilePerformanceManager : MonoBehaviour
         RealBusSettings settings = SettingsManager.EnsureExists().Current;
         QualitySettings.vSyncCount = 0;
         Application.targetFrameRate = settings.targetFrameRate;
-        if (!settings.adaptivePerformance || !AdaptiveScalingSupported) SetResolutionScale(1f);
+        CaptureQualityBaselineIfNeeded();
+        if (!settings.adaptivePerformance)
+        {
+            goodPerformanceSeconds = 0f;
+            ApplyAdaptiveScale(1f);
+        }
     }
 
     void EvaluateAdaptiveScale()
     {
         RealBusSettings settings = SettingsManager.EnsureExists().Current;
-        if (!settings.adaptivePerformance) return;
-        if (!AdaptiveScalingSupported)
+        if (!settings.adaptivePerformance)
         {
-            // Never trade sharpness for frame time on a desktop GPU.
-            if (CurrentResolutionScale < 1f) SetResolutionScale(1f);
+            if (!Mathf.Approximately(adaptiveQualityScale, 1f) || CurrentResolutionScale < 1f)
+                ApplyAdaptiveScale(1f);
             return;
         }
-        if (Time.unscaledTime < lowMemoryModeUntil) { Application.targetFrameRate = 30; SetResolutionScale(0.65f); return; }
+        if (Time.unscaledTime < lowMemoryModeUntil)
+        {
+            Application.targetFrameRate = 30;
+            ApplyAdaptiveScale(0.65f);
+            return;
+        }
         float budget = 1000f / Mathf.Max(30, settings.targetFrameRate);
-        float next = RecommendScale(CurrentResolutionScale, AverageFrameMilliseconds, budget, ThermalState);
+        float next = RecommendScale(adaptiveQualityScale, AverageFrameMilliseconds, budget, ThermalState);
         if (AverageFrameMilliseconds < budget * 0.82f && ThermalState <= MobileThermalState.Warm) goodPerformanceSeconds += 3f;
         else goodPerformanceSeconds = 0f;
-        if (next > CurrentResolutionScale && goodPerformanceSeconds < 12f) next = CurrentResolutionScale;
-        if (!Mathf.Approximately(next, CurrentResolutionScale)) { SetResolutionScale(next); goodPerformanceSeconds = 0f; }
+        if (next > adaptiveQualityScale && goodPerformanceSeconds < 12f) next = adaptiveQualityScale;
+        if (!Mathf.Approximately(next, adaptiveQualityScale))
+        {
+            ApplyAdaptiveScale(next);
+            goodPerformanceSeconds = 0f;
+        }
         if (ThermalState >= MobileThermalState.Hot && Application.targetFrameRate > 30) Application.targetFrameRate = 30;
         else if (ThermalState <= MobileThermalState.Warm && Application.targetFrameRate != settings.targetFrameRate) Application.targetFrameRate = settings.targetFrameRate;
+    }
+
+    void CaptureQualityBaselineIfNeeded()
+    {
+        int qualityLevel = QualitySettings.GetQualityLevel();
+        if (qualityLevel == adaptiveQualityLevel) return;
+        adaptiveQualityLevel = qualityLevel;
+        baseLodBias = Mathf.Max(0.1f, QualitySettings.lodBias);
+        baseShadowDistance = Mathf.Max(0f, QualitySettings.shadowDistance);
+        baseAntiAliasing = QualitySettings.antiAliasing;
+        adaptiveQualityScale = 1f;
+        ApplyAdaptiveScale(1f);
+    }
+
+    void ApplyAdaptiveScale(float scale)
+    {
+        adaptiveQualityScale = Mathf.Clamp(scale, 0.65f, 1f);
+        QualitySettings.lodBias = Mathf.Max(0.1f, baseLodBias * adaptiveQualityScale);
+        QualitySettings.shadowDistance = baseShadowDistance * adaptiveQualityScale;
+        if (baseAntiAliasing >= 4)
+            QualitySettings.antiAliasing = adaptiveQualityScale <= 0.78f ? 0 : adaptiveQualityScale <= 0.9f ? 2 : baseAntiAliasing;
+        else if (baseAntiAliasing == 2 && adaptiveQualityScale <= 0.78f)
+            QualitySettings.antiAliasing = 0;
+        if (AdaptiveScalingSupported) SetResolutionScale(adaptiveQualityScale);
+        else SetResolutionScale(1f);
     }
 
     public static float RecommendScale(float current, float frameMilliseconds, float budgetMilliseconds, MobileThermalState thermal)

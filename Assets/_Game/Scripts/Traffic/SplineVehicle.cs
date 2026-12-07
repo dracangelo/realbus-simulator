@@ -63,6 +63,8 @@ public class SplineVehicle : MonoBehaviour
     TrafficParticipant passTarget;
     Vector3 lastProgressPosition;
     public bool IsOvertaking { get; private set; }
+    /// <summary>True while the controller is actively slowing or holding at a stop.</summary>
+    public bool IsBraking { get; private set; }
 
     /// <summary>
     /// True while an intentional lane shift is settling: a pass, a turn-lane
@@ -106,6 +108,7 @@ public class SplineVehicle : MonoBehaviour
     /// <summary>Clears a pass or yield offset when the body is re-homed or tier-changed.</summary>
     public void ResetLaneChange()
     {
+        IsBraking = false;
         laneShift = 0f;
         laneShiftTarget = 0f;
         IsOvertaking = false;
@@ -300,6 +303,8 @@ public class SplineVehicle : MonoBehaviour
             ? passTarget.transform : null;
         float frontLimited = TrafficParticipant.LimitSpeed(transform, desired, 5f,
             brakeKmhPerSec / 3.6f * 0.65f, ignore);
+        IsBraking = frontLimited < speedKmh - 0.1f ||
+                    (frontLimited <= 0.5f && speedKmh <= 1f);
         float rate = frontLimited < speedKmh ? brakeKmhPerSec : accelKmhPerSec;
         speedKmh = Mathf.MoveTowards(speedKmh, frontLimited, rate * dt);
 

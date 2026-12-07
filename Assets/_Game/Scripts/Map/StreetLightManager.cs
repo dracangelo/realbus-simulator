@@ -7,7 +7,7 @@ using UnityEngine;
 /// Street lights are baked into the road mesh build: after each OSM way is turned
 /// into a road ribbon, <see cref="PlaceLightsAlongRoad"/> stamps light poles at a
 /// fixed interval along the centreline. Each pole carries a <see cref="Light"/>
-/// whose <see cref="Light.enabled"/> is driven by <see cref="TimeOfDaySystem.IsNight"/>.
+/// whose <see cref="Light.enabled"/> follows the time-of-day twilight fade and camera radius.
 ///
 /// The imported pack asset (<c>Resources/StreetLights/StreetLight</c>) is a
 /// presentation scene rather than a single lamp: it ships a 55 m ground plane, two
@@ -113,8 +113,9 @@ public class StreetLightManager : MonoBehaviour
         if (Time.unscaledTime < _nextLightRefresh) return;
         _nextLightRefresh = Time.unscaledTime + .35f;
 
-        bool isNight = timeOfDay.IsNight;
-        if (isNight && _lightFocus == null) _lightFocus = ResolveLightFocus();
+        float nightFactor = timeOfDay.ArtificialLightFactor;
+        bool needsLight = nightFactor > 0.005f;
+        if (needsLight && _lightFocus == null) _lightFocus = ResolveLightFocus();
         float radiusSqr = activeLightRadiusMeters * activeLightRadiusMeters;
         Vector3 focus = _lightFocus != null ? _lightFocus.position : Vector3.zero;
         bool haveFocus = _lightFocus != null;
@@ -128,11 +129,14 @@ public class StreetLightManager : MonoBehaviour
                 continue;
             }
 
-            bool lit = isNight && (!haveFocus ||
+            bool inRange = needsLight && (!haveFocus ||
                 (light.transform.position - focus).sqrMagnitude <= radiusSqr);
-            if (light.enabled != lit) light.enabled = lit;
-            if (!lit) light.color = dayLightColor;
-            else light.color = nightLightColor;
+            if (light.enabled != inRange) light.enabled = inRange;
+            Color targetColor = inRange ? nightLightColor : dayLightColor;
+            if (light.color != targetColor) light.color = targetColor;
+            float targetIntensity = nightIntensity * nightFactor;
+            if (inRange && Mathf.Abs(light.intensity - targetIntensity) > 0.01f)
+                light.intensity = targetIntensity;
         }
     }
 

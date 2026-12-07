@@ -369,6 +369,9 @@ public class OsmCityPopulationSystem : MonoBehaviour
             ImportedVehicleVisualRepair.DisableEmbeddedCameras(actor.transform);
             float scale = Random.Range(crowdScaleRange.x, crowdScaleRange.y);
             actor.transform.localScale = Vector3.Scale(actor.transform.localScale, Vector3.one * scale);
+            Animator animator = actor.GetComponentInChildren<Animator>();
+            if (animator == null || !animator.enabled || animator.runtimeAnimatorController == null)
+                actor.AddComponent<AmbientCrowdIdleMotion>();
             placedCrowd.Add(candidate);
             spawnedCrowdActors++;
         }

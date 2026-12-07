@@ -185,6 +185,8 @@ public class AIVehicleController : MonoBehaviour
     public float currentSpeedKmh;
     public bool isYieldingToEmergency;
     public bool isOvertaking;
+    /// <summary>True while the controller is actively slowing or holding at a stop.</summary>
+    public bool IsBraking { get; private set; }
     /// <summary>Return to the slow/nearside lane after a pass when it is safe. The pass itself is a real lane change, not a temporary sideways offset.</summary>
     public bool returnToCruiseLane = true;
     /// <summary>Grace period after spawning or a tier change before ordinary lane discipline starts.</summary>
@@ -254,6 +256,7 @@ public class AIVehicleController : MonoBehaviour
     /// <summary>Drops a transient pass/yield offset when a body is re-homed or promoted.</summary>
     public void ResetLaneChange()
     {
+        IsBraking = false;
         laneShift = 0f;
         laneShiftTarget = 0f;
         isOvertaking = false;
@@ -1088,6 +1091,8 @@ public class AIVehicleController : MonoBehaviour
 
         float targetMs = targetSpeedKmh / 3.6f;
         float currentMs = currentSpeedKmh / 3.6f;
+        IsBraking = targetMs < currentMs - 0.05f ||
+                    (targetSpeedKmh <= 0.5f && currentSpeedKmh <= 1f);
         float accel = targetMs >= currentMs ? maxAccel : maxBrake;
         float newMs = Mathf.MoveTowards(currentMs, targetMs, accel * Time.fixedDeltaTime);
         // Resolve motion against the selected lane each step; never accumulate a
