@@ -37,6 +37,8 @@ public class DriverShiftSystem : MonoBehaviour
     public float elapsedShiftMinutes = 0f;
     public int plannedRouteCount = 3;
     public int routesCompleted = 0;
+    public string assignedDriverId = string.Empty;
+    public string assignedDriverName = string.Empty;
     public int breaksTaken = 0;
     public int missedBreaks = 0;
     public string assignedDepotBayId = "BAY-3";
@@ -73,6 +75,10 @@ public class DriverShiftSystem : MonoBehaviour
 
     public void PrepareRoute(BusRoute route, MissionData missionData)
     {
+        if (DispatcherManager.Instance != null &&
+            DispatcherManager.Instance.TryGetActiveAssignment(route, out DispatchAssignment assignment))
+            SetAssignedDriver(assignment.driverId, DispatcherManager.GetDriverName(assignment.driverId));
+
         if (shiftCompleted)
             ResetShiftState();
 
@@ -93,6 +99,12 @@ public class DriverShiftSystem : MonoBehaviour
         }
 
         CaptureRouteBaseline();
+    }
+
+    public void SetAssignedDriver(string driverId, string displayName)
+    {
+        assignedDriverId = driverId ?? string.Empty;
+        assignedDriverName = displayName ?? string.Empty;
     }
 
     public void RunPreDriveInspection()

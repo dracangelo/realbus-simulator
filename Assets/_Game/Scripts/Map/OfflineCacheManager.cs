@@ -197,12 +197,21 @@ public class OfflineCacheManager : MonoBehaviour
     /// The credential and the style are not parameters: they are read from the one resolved
     /// configuration (<see cref="MapboxMapSettings"/>), so no caller can ask for a different
     /// style, or send a different token, than the rest of the map stack is using. Returns a
-    /// null texture on failure. The texture is non-readable: no consumer samples tile pixels.
+    /// null texture on failure. It is non-readable unless the streaming LOD path explicitly
+    /// requests pixels for background texture reduction.
     /// </summary>
     public IEnumerator GetTileTexture(int zoom, int x, int y, Action<Texture2D> onDone)
         => GetTileTexture(zoom, x, y, ResolvePixelRatio(), onDone);
 
     public IEnumerator GetTileTexture(int zoom, int x, int y, int pixelRatio, Action<Texture2D> onDone)
+        => GetTileTexture(zoom, x, y, pixelRatio, false, onDone);
+
+    /// <summary>
+    /// Tile streaming can request a readable image while it prepares a lower-detail
+    /// mip on a worker thread. Ordinary map consumers keep the default non-readable
+    /// texture so they do not retain a second CPU copy.
+    /// </summary>
+    public IEnumerator GetTileTexture(int zoom, int x, int y, int pixelRatio, bool keepReadable, Action<Texture2D> onDone)
     {
         MapboxMapSettings settings = MapboxMapSettings.Current;
         string cachePath = GetTileCachePath(settings.Style, zoom, x, y, pixelRatio);
@@ -213,7 +222,7 @@ public class OfflineCacheManager : MonoBehaviour
         // ── Fresh cache hit ────────────────────────────────────────────
         if (hasCache && !expired)
         {
-            Texture2D cached = LoadTextureFromDisk(cachePath);
+            Texture2D cached = LoadTextureFromDisk(cachePath, !keepReadable);
             if (cached != null)
             {
                 Touch(cachePath);
@@ -238,7 +247,7 @@ public class OfflineCacheManager : MonoBehaviour
 
             if (hasCache)
             {
-                Texture2D stale = LoadTextureFromDisk(cachePath);
+                Texture2D stale = LoadTextureFromDisk(cachePath, !keepReadable);
                 if (stale != null)
                 {
                     onDone?.Invoke(stale);
@@ -257,7 +266,7 @@ public class OfflineCacheManager : MonoBehaviour
 
         if (job != null && job.success)
         {
-            Texture2D tex = DecodeTile(job.bytes);
+            Texture2D tex = DecodeTile(job.bytes, !keepReadable);
             if (tex != null)
             {
                 onDone?.Invoke(tex);
@@ -270,7 +279,7 @@ public class OfflineCacheManager : MonoBehaviour
         // A refresh that failed must not throw away a usable stale tile.
         if (hasCache)
         {
-            Texture2D stale = LoadTextureFromDisk(cachePath);
+            Texture2D stale = LoadTextureFromDisk(cachePath, !keepReadable);
             if (stale != null)
             {
                 onDone?.Invoke(stale);
@@ -570,7 +579,7 @@ public class OfflineCacheManager : MonoBehaviour
         try { File.Delete(path + ".tmp"); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
-    static Texture2D LoadTextureFromDisk(string path)
+    static Texture2D LoadTextureFromDisk(string path, bool markNonReadable = true)
     {
         Texture2D tex = null;
         try
@@ -583,10 +592,10 @@ public class OfflineCacheManager : MonoBehaviour
             else
             {
                 tex = new Texture2D(2, 2, TextureFormat.RGBA32, true);
-                // No consumer reads map tile pixels; keeping the texture readable
-                // doubles its CPU-side memory and prevents Unity from dropping the
-                // backing store after upload.
-                if (!tex.LoadImage(bytes, true))
+                // Only TileStreamManager asks to keep a close tile readable while
+                // it prepares an async lower-resolution variant; other consumers
+                // release the CPU-side copy after upload.
+                if (!tex.LoadImage(bytes, markNonReadable))
                 {
                     Destroy(tex);
                     tex = null;
@@ -600,13 +609,13 @@ public class OfflineCacheManager : MonoBehaviour
         return tex;
     }
 
-    static Texture2D DecodeTile(byte[] bytes)
+    static Texture2D DecodeTile(byte[] bytes, bool markNonReadable = true)
     {
         if (!MapDownloadPolicy.LooksLikeImage(bytes))
             return null;
 
         var tex = new Texture2D(2, 2, TextureFormat.RGBA32, true);
-        if (tex.LoadImage(bytes, true))
+        if (tex.LoadImage(bytes, markNonReadable))
             return tex;
 
         Destroy(tex);

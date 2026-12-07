@@ -201,6 +201,8 @@ public class SceneBootstrap : MonoBehaviour
         ApplySelectedBusSpec(missionManager.busController);
         EnsureTarmacApplier();
         EnsureWeatherSystems();
+        if (TimeOfDaySystem.Instance != null)
+            TimeOfDaySystem.Instance.BindBusInteriorLighting(missionManager.busController);
         EnsureRuntimeRoadSystems();
         EnsureRoadSurfaceRuntime(missionManager.busController);
         EnsureBuildingSystems();

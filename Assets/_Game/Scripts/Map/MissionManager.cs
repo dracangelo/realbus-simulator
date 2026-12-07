@@ -299,11 +299,18 @@ public class MissionManager : MonoBehaviour
         routeActive = true;
 
         // Setup schedule
-        if (ScheduleManager.Instance != null && missionData != null)
-            ScheduleManager.Instance.SetupSchedule(
-                currentRoute,
-                missionData.scheduledDepartureTime,
-                missionData.targetDurationMinutes);
+        if (ScheduleManager.Instance != null)
+        {
+            float departure = missionData != null ? missionData.scheduledDepartureTime : 480f;
+            float duration = missionData != null ? missionData.targetDurationMinutes : currentRoute.estimatedTimeMinutes;
+            if (DispatcherManager.Instance != null &&
+                DispatcherManager.Instance.TryGetActiveAssignment(currentRoute, out DispatchAssignment assignment))
+            {
+                departure = assignment.departureTimeMinutes;
+                duration = assignment.targetDurationMinutes;
+            }
+            ScheduleManager.Instance.SetupSchedule(currentRoute, departure, duration);
+        }
 
         if (pendingCheckpoint != null)
             RestoreMissionCheckpoint(pendingCheckpoint);
@@ -541,7 +548,12 @@ public class MissionManager : MonoBehaviour
                     stop, currentStopIndex, currentRoute.stops.Length);
             else
                 PassengerManager.Instance.HandleStopArrival(
-                    stop, currentRoute.baseFare, currentStopIndex, currentRoute.stops.Length);
+                    stop,
+                    DispatcherManager.Instance != null
+                        ? DispatcherManager.Instance.GetFareForRoute(currentRoute)
+                        : currentRoute.baseFare,
+                    currentStopIndex,
+                    currentRoute.stops.Length);
         }
 
         // Update score
@@ -754,8 +766,13 @@ public class MissionManager : MonoBehaviour
             : 0f;
 
         float fuelRefuelCost = 0f;
-        var fuelSystem = FindAnyObjectByType<FuelSystem>();
-        var batterySystem = FindAnyObjectByType<BatterySystem>();
+        var fuelSystem = busController != null ? busController.GetComponent<FuelSystem>() : null;
+        var batterySystem = busController != null ? busController.GetComponent<BatterySystem>() : null;
+        if (fuelSystem == null && batterySystem == null && busController == null)
+        {
+            fuelSystem = FindAnyObjectByType<FuelSystem>();
+            batterySystem = FindAnyObjectByType<BatterySystem>();
+        }
         if (MissionEndedAtDepot())
         {
             if (batterySystem != null)
@@ -765,7 +782,9 @@ public class MissionManager : MonoBehaviour
         }
 
         float maintenanceCost = 0f;
-        var maintenanceSystem = FindAnyObjectByType<MaintenanceSystem>();
+        var maintenanceSystem = busController != null
+            ? busController.GetComponent<MaintenanceSystem>()
+            : FindAnyObjectByType<MaintenanceSystem>();
         if (maintenanceSystem != null)
             maintenanceCost = maintenanceSystem.AutoServiceAndGetCost();
 

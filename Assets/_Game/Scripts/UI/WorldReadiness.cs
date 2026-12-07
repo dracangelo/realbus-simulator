@@ -28,7 +28,8 @@ public static class WorldReadiness
         public bool mapInitialised;
         public bool gpsReady;
         public bool roadsBuilt;
-        public bool buildingsRingReady;
+        /// <summary>The priority building seed exists; the remaining city streams after handover.</summary>
+        public bool initialBuildingsReady;
         public bool tilesLoaded;
         /// <summary>The map loader exhausted its retries; the ground has no imagery.</summary>
         public bool mapFailed;
@@ -85,7 +86,7 @@ public static class WorldReadiness
         if (!milestones.roadsBuilt)
             return new Snapshot { progress = 0.48f, status = "BUILDING ROAD NETWORK...", ready = false };
 
-        if (!milestones.buildingsRingReady)
+        if (!milestones.initialBuildingsReady)
             return new Snapshot { progress = 0.62f, status = "LOADING BUILDINGS...", ready = false };
 
         if (!milestones.tilesLoaded)
@@ -152,7 +153,7 @@ public static class WorldReadiness
         var buildings = OSMBuildingMeshBuilder.Instance;
         // Treat an absent builder as satisfied: a scene without the building
         // system should never be held back by this gate.
-        milestones.buildingsRingReady = buildings == null || buildings.InitialRingReady;
+        milestones.initialBuildingsReady = buildings == null || buildings.InitialBuildingsReady;
 
         var map = MapTileLoader.Instance;
         milestones.tilesLoaded = map == null || map.CenterTileLoaded;
@@ -216,7 +217,7 @@ public static class WorldReadiness
         if (!milestones.mapInitialised) pending.Add("map");
         if (!milestones.gpsReady) pending.Add("gps");
         if (!milestones.roadsBuilt) pending.Add("roads");
-        if (!milestones.buildingsRingReady) pending.Add("buildings");
+        if (!milestones.initialBuildingsReady) pending.Add("buildings");
         if (!milestones.tilesLoaded) pending.Add(milestones.mapFailed ? "tiles (map download failed)" : "tiles");
         if (milestones.preloadRequired && !milestones.preloadReady) pending.Add("nearby assets");
         if (!milestones.hudReady) pending.Add("hud");

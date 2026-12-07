@@ -58,6 +58,8 @@ public class TimeOfDaySystem : MonoBehaviour
     public float nightHeadlightIntensity = 1.25f;
     public float nightInteriorIntensity = 0.65f;
 
+    BusController _interiorLightBus;
+
     public bool IsNight { get; private set; }
     public float DayPhase01 { get; private set; }
     /// <summary>How much of the day's shadow survives the cloud (1 clear, 0.12 overcast).</summary>
@@ -298,11 +300,59 @@ public class TimeOfDaySystem : MonoBehaviour
             streetLights = FindLightsByName("street", "lamp");
         if (busHeadLights == null || busHeadLights.Length == 0)
             busHeadLights = FindLightsByName("head", "front");
-        if (busInteriorLights == null || busInteriorLights.Length == 0)
-            busInteriorLights = FindLightsByName("interior", "cabin", "saloon");
         // GameObject arrays are explicit visual-only assignments. Guessing them
         // by name disabled FrontLeft/FrontRight WheelColliders during daylight.
         // Automatic discovery must only ever bind actual Light components.
+    }
+
+    /// <summary>
+    /// Binds the actual player bus cabin lights. Imported bus models often provide
+    /// emissive lamp meshes without Light components, so add a pair of low-cost,
+    /// shadowless cabin fills when no authored lights are present.
+    /// </summary>
+    public void BindBusInteriorLighting(BusController bus)
+    {
+        if (bus == null || _interiorLightBus == bus)
+            return;
+
+        _interiorLightBus = bus;
+        var authoredLights = new System.Collections.Generic.List<Light>();
+        foreach (Light lightRef in bus.GetComponentsInChildren<Light>(true))
+        {
+            if (lightRef == null || lightRef == directionalSun)
+                continue;
+
+            string lowerName = lightRef.name.ToLowerInvariant();
+            if (lowerName.Contains("interior") || lowerName.Contains("cabin") || lowerName.Contains("saloon"))
+                authoredLights.Add(lightRef);
+        }
+
+        if (authoredLights.Count == 0)
+        {
+            authoredLights.Add(CreateCabinFillLight(bus.transform, "Cabin Interior Fill Front", new Vector3(0f, 2.65f, 2.1f)));
+            authoredLights.Add(CreateCabinFillLight(bus.transform, "Cabin Interior Fill Rear", new Vector3(0f, 2.65f, -2.1f)));
+        }
+
+        busInteriorLights = authoredLights.ToArray();
+        // The scene may already be past Start when the selected bus is replaced.
+        // Apply the current phase immediately so it never flashes on in daylight.
+        ApplyManagedLights(busInteriorLights, IsNight, nightInteriorIntensity);
+    }
+
+    Light CreateCabinFillLight(Transform busRoot, string lightName, Vector3 localPosition)
+    {
+        var lightObject = new GameObject(lightName);
+        lightObject.transform.SetParent(busRoot, false);
+        lightObject.transform.localPosition = localPosition;
+
+        Light lightRef = lightObject.AddComponent<Light>();
+        lightRef.type = LightType.Point;
+        lightRef.color = new Color(1f, 0.82f, 0.62f);
+        lightRef.intensity = nightInteriorIntensity;
+        lightRef.range = 5.5f;
+        lightRef.shadows = LightShadows.None;
+        lightRef.enabled = IsNight;
+        return lightRef;
     }
 
     Light[] FindLightsByName(params string[] nameTokens)

@@ -122,6 +122,8 @@ public class MissionResultUI : MonoBehaviour
                 : city != null
                     ? $"{city.cityName.ToUpper()} — {result.routeName} • {result.missionTypeLabel.ToUpper()}"
                     : $"{result.routeName} • {result.missionTypeLabel.ToUpper()}";
+            if (!result.isShiftSummary && !string.IsNullOrWhiteSpace(result.assignedDriverName))
+                cityRouteText.text += $" • DRIVER {result.assignedDriverName.ToUpperInvariant()}";
             cityRouteText.color = UITheme.TextSecondary;
             cityRouteText.font = UITheme.GetFont(UITheme.FontWeight.Medium);
         }
@@ -173,7 +175,7 @@ public class MissionResultUI : MonoBehaviour
         {
             distanceText.text = result.isShiftSummary
                 ? $"{result.shiftFuelConsumedLitres:F1} L"
-                : $"{result.totalDistanceKm:F1} km • V{result.totalViolations} • E{result.dynamicEventsTriggered}";
+                : $"{result.totalDistanceKm:F1} km • {result.totalTimeMinutes:F1} min • V{result.totalViolations} • E{result.dynamicEventsTriggered}";
             distanceText.color = UITheme.TextPrimary;
             distanceText.font = UITheme.GetFont(UITheme.FontWeight.Bold);
         }

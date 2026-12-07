@@ -1,13 +1,14 @@
 #if UNITY_EDITOR
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
 /// <summary>
-/// Batch-only regression for the menu-to-gameplay path: start in MainMenu, pick a
-/// route, call <see cref="SceneLoader.LoadGame"/>, and prove the world phase takes
-/// the card over and eventually releases it.
+/// Batch-only regression for the menu-to-gameplay path: start in MainMenu, dispatch
+/// a route with a bus, driver, fare and timetable, call <see cref="SceneLoader.LoadGame"/>,
+/// then prove the assignment reaches gameplay and the world phase releases the card.
 ///
 /// This exists because the traffic smoke opens GameScene directly, which enters
 /// play mode with GameScene already active. That path ran the old
@@ -21,6 +22,10 @@ public static class MenuFlowSmokeCheck
 {
     const string Flag = "RealBus.MenuFlowSmoke";
     const string RoutePathKey = "RealBus.MenuFlowSmoke.Route";
+    const string AssignmentsExistedKey = "RealBus.MenuFlowSmoke.AssignmentsExisted";
+    const string AssignmentsBackupKey = "RealBus.MenuFlowSmoke.AssignmentsBackup";
+    const string ActiveRouteExistedKey = "RealBus.MenuFlowSmoke.ActiveRouteExisted";
+    const string ActiveRouteBackupKey = "RealBus.MenuFlowSmoke.ActiveRouteBackup";
     const string RoutePath =
         "Assets/_Game/Routes/NBO_3rd_Parklands_Avenue_Aga_Kan_Hospital_Junction_-_Trufi_Stop_via_Stima_Plaza 1.asset";
 
@@ -46,6 +51,8 @@ public static class MenuFlowSmokeCheck
         loadRequestedAt = worldPhaseAt = deadlineAt = -1;
         loadRequested = finished = false;
         lastStatus = null;
+        SnapshotPreference(DispatcherManager.AssignmentsPrefsKey, AssignmentsExistedKey, AssignmentsBackupKey);
+        SnapshotPreference(DispatcherManager.ActiveRoutePrefsKey, ActiveRouteExistedKey, ActiveRouteBackupKey);
         Debug.Log("MENU FLOW: opening MainMenu and entering play mode.");
         SessionState.SetString(RoutePathKey, RoutePath);
         SessionState.SetBool(Flag, true);
@@ -106,8 +113,21 @@ public static class MenuFlowSmokeCheck
                 return;
             }
 
-            state.SelectRoute(route);
-            Debug.Log($"MENU FLOW: route selected '{route.routeName}', requesting gameplay load.");
+            DispatcherManager dispatcher = DispatcherManager.EnsureExists();
+            DispatchAssignment assignment = dispatcher.GetOrCreateDraft(route, state.selectedCity);
+            IReadOnlyList<DispatchDriver> drivers = dispatcher.Drivers;
+            if (drivers.Count > 1) assignment.driverId = drivers[1].id;
+            assignment.fareKES = Mathf.Clamp(route.baseFare + 7f, 1f, 2000f);
+            assignment.departureTimeMinutes = 555f;
+            assignment.targetDurationMinutes = Mathf.Clamp(route.estimatedTimeMinutes + 11f, 5f, 180f);
+            if (!dispatcher.TryDispatch(route, assignment, state.selectedCity, out string dispatchError))
+            {
+                Fail($"dispatcher rejected the smoke assignment: {dispatchError}");
+                return;
+            }
+            Debug.Log($"MENU FLOW: dispatched '{route.routeName}' with bus={assignment.busId}, " +
+                $"driver={assignment.driverId}, fare={assignment.fareKES:F0}, " +
+                $"departure={assignment.departureTimeMinutes:F0}, duration={assignment.targetDurationMinutes:F0}; loading gameplay.");
             loader.LoadGame();
             loadRequested = true;
             loadRequestedAt = now;
@@ -148,10 +168,14 @@ public static class MenuFlowSmokeCheck
 
             if (!inProgress && WorldReadyLoadingScreen.Instance == null)
             {
-                bool passed = !cardVisible;
+                if (!DispatchScheduleSettled() && now - loadRequestedAt < 90f)
+                    return;
+                bool assignmentPassed = AuditDispatchAssignment();
+                bool passed = !cardVisible && assignmentPassed;
                 Debug.Log(
                     $"MENU FLOW PASS: card released {now - loadRequestedAt:0.0}s after LoadGame(); " +
-                    $"worldPhase={worldPhaseAt - loadRequestedAt:0.0}s scene={active.name} cardVisible={cardVisible} passed={passed}.");
+                    $"worldPhase={worldPhaseAt - loadRequestedAt:0.0}s scene={active.name} cardVisible={cardVisible} " +
+                    $"dispatchPassed={assignmentPassed} passed={passed}.");
                 Finish(passed);
                 return;
             }
@@ -167,6 +191,42 @@ public static class MenuFlowSmokeCheck
         }
     }
 
+    static bool AuditDispatchAssignment()
+    {
+        MissionManager mission = MissionManager.Instance;
+        if (mission == null || mission.currentRoute == null || DispatcherManager.Instance == null ||
+            !DispatcherManager.Instance.TryGetActiveAssignment(mission.currentRoute, out DispatchAssignment assignment))
+        {
+            Debug.LogError("MENU FLOW: active dispatch assignment did not reach GameScene.");
+            return false;
+        }
+
+        DriverShiftSystem shift = DriverShiftSystem.Instance;
+        ScheduleManager schedule = ScheduleManager.Instance;
+        float expectedLastArrival = assignment.departureTimeMinutes + assignment.targetDurationMinutes;
+        float actualLastArrival = schedule != null
+            ? schedule.GetScheduledArrival(Mathf.Max(0, mission.currentRoute.stops.Length - 1))
+            : 0f;
+        bool busPassed = BusFleetManager.Instance != null && BusFleetManager.Instance.GetSelectedBusId() == assignment.busId;
+        bool driverPassed = shift != null && shift.assignedDriverId == assignment.driverId;
+        bool farePassed = Mathf.Approximately(DispatcherManager.Instance.GetFareForRoute(mission.currentRoute), assignment.fareKES);
+        bool schedulePassed = Mathf.Abs(actualLastArrival - expectedLastArrival) < 0.01f;
+        bool passed = busPassed && driverPassed && farePassed && schedulePassed;
+        Debug.Log($"MENU FLOW dispatchAudit bus={busPassed} driver={driverPassed} fare={farePassed} " +
+            $"schedule={schedulePassed} assigned={assignment.busId}/{assignment.driverId}/KES{assignment.fareKES:F0}/" +
+            $"{assignment.departureTimeMinutes:F0}+{assignment.targetDurationMinutes:F0}m actualLast={actualLastArrival:F1} passed={passed}");
+        return passed;
+    }
+
+    static bool DispatchScheduleSettled()
+    {
+        MissionManager mission = MissionManager.Instance;
+        if (mission == null || !mission.routeActive || mission.currentRoute == null || ScheduleManager.Instance == null)
+            return false;
+        int lastStop = Mathf.Max(0, mission.currentRoute.stops.Length - 1);
+        return ScheduleManager.Instance.GetScheduledArrival(lastStop) > 0f;
+    }
+
     static void Fail(string reason)
     {
         Debug.LogError($"MENU FLOW FAIL: {reason}");
@@ -177,7 +237,27 @@ public static class MenuFlowSmokeCheck
     {
         finished = true;
         SessionState.SetBool(Flag, false);
+        RestorePreference(DispatcherManager.AssignmentsPrefsKey, AssignmentsExistedKey, AssignmentsBackupKey);
+        RestorePreference(DispatcherManager.ActiveRoutePrefsKey, ActiveRouteExistedKey, ActiveRouteBackupKey);
+        PlayerPrefs.Save();
         EditorApplication.Exit(passed ? 0 : 2);
+    }
+
+    static void SnapshotPreference(string key, string existedSessionKey, string valueSessionKey)
+    {
+        bool existed = PlayerPrefs.HasKey(key);
+        SessionState.SetBool(existedSessionKey, existed);
+        SessionState.SetString(valueSessionKey, existed ? PlayerPrefs.GetString(key) : string.Empty);
+    }
+
+    static void RestorePreference(string key, string existedSessionKey, string valueSessionKey)
+    {
+        if (SessionState.GetBool(existedSessionKey, false))
+            PlayerPrefs.SetString(key, SessionState.GetString(valueSessionKey, string.Empty));
+        else
+            PlayerPrefs.DeleteKey(key);
+        SessionState.EraseString(valueSessionKey);
+        SessionState.EraseBool(existedSessionKey);
     }
 }
 #endif

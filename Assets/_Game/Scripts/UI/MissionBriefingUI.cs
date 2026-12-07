@@ -145,6 +145,17 @@ public class MissionBriefingUI : MonoBehaviour
 
         if (routeMap != null) routeMap.SetRoute(activeRoute);
 
+        float scheduledDeparture = missionData != null ? missionData.scheduledDepartureTime : 480f;
+        float scheduledDuration = missionData != null
+            ? missionData.targetDurationMinutes
+            : Mathf.Max(5f, activeRoute.estimatedTimeMinutes);
+        if (DispatcherManager.Instance != null &&
+            DispatcherManager.Instance.TryGetAssignment(activeRoute, out DispatchAssignment dispatch))
+        {
+            scheduledDeparture = dispatch.departureTimeMinutes;
+            scheduledDuration = dispatch.targetDurationMinutes;
+        }
+
         // City name
         var city = GameState.Instance?.selectedCity ?? CityManager.Instance?.activeCity;
         if (cityNameText)
@@ -177,18 +188,18 @@ public class MissionBriefingUI : MonoBehaviour
 
         if (fareText)
         {
-            fareText.text = $"KES {activeRoute.baseFare:F0}";
+            float fare = DispatcherManager.Instance != null
+                ? DispatcherManager.Instance.GetFareForRoute(activeRoute)
+                : activeRoute.baseFare;
+            fareText.text = $"KES {fare:F0}";
             fareText.color = UITheme.Success;
             fareText.font = UITheme.GetFont(UITheme.FontWeight.Bold);
         }
 
-        // Departure from MissionData if available
+        // A dispatch assignment overrides the mission template for this service.
         if (departureText)
         {
-            if (missionData != null)
-                departureText.text = missionData.GetDepartureLabel();
-            else
-                departureText.text = "08:00 AM";
+            departureText.text = FormatClockTime(scheduledDeparture);
 
             departureText.color = UITheme.TextPrimary;
             departureText.font = UITheme.GetFont(UITheme.FontWeight.Bold);
@@ -196,9 +207,7 @@ public class MissionBriefingUI : MonoBehaviour
 
         if (durationText)
         {
-            durationText.text = missionData != null
-                ? $"{missionData.targetDurationMinutes:F0} min"
-                : $"~{activeRoute.stops.Length * 5} min";
+            durationText.text = $"{scheduledDuration:F0} min";
             durationText.color = UITheme.TextPrimary;
             durationText.font = UITheme.GetFont(UITheme.FontWeight.Bold);
         }
@@ -226,12 +235,16 @@ public class MissionBriefingUI : MonoBehaviour
         {
             string pressureSummary = missionData != null ? missionData.GetOperationalPressureText() : string.Empty;
             string stops = "";
+            float interval = activeRoute.stops.Length > 1
+                ? scheduledDuration / (activeRoute.stops.Length - 1)
+                : 0f;
             for (int i = 0; i < activeRoute.stops.Length; i++)
             {
                 bool isFirst = i == 0;
                 bool isLast = i == activeRoute.stops.Length - 1;
                 string prefix = isFirst ? "◉  " : isLast ? "◉  " : "○  ";
-                stops += $"{prefix}{activeRoute.stops[i].stopName}\n";
+                float arrival = scheduledDeparture + interval * i;
+                stops += $"{prefix}{activeRoute.stops[i].stopName}  ·  {FormatClockTime(arrival)}\n";
             }
             stopsListText.text = string.IsNullOrWhiteSpace(pressureSummary)
                 ? stops.TrimEnd()
@@ -239,6 +252,15 @@ public class MissionBriefingUI : MonoBehaviour
             stopsListText.color = UITheme.TextSecondary;
             stopsListText.font = UITheme.GetFont(UITheme.FontWeight.Regular);
         }
+    }
+
+    static string FormatClockTime(float minutes)
+    {
+        int hour24 = Mathf.FloorToInt(minutes / 60f) % 24;
+        int minute = Mathf.FloorToInt(minutes % 60f);
+        int hour12 = hour24 % 12;
+        if (hour12 == 0) hour12 = 12;
+        return $"{hour12:00}:{minute:00} {(hour24 >= 12 ? "PM" : "AM")}";
     }
 
     void OnStartMission()

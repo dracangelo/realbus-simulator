@@ -316,12 +316,12 @@ public class MobileCameraController : MonoBehaviour
         if (CurrentPreset == BusCameraPreset.Cockpit)
         {
             targetLocalPosition = new Vector3(-width * .22f, busLocalBounds.min.y + height * .53f, front - length * .115f);
-            targetLocalRotation = Quaternion.Euler(8f, 0f, 0f);
+            targetLocalRotation = RotationTowardCockpitRoad(targetLocalPosition, front, length, height);
         }
         else if (CurrentPreset == BusCameraPreset.WideChase)
         {
             targetLocalPosition = new Vector3(0f, busLocalBounds.max.y + height * .45f, rear - length * .72f);
-            targetLocalRotation = Quaternion.Euler(12f, 0f, 0f);
+            targetLocalRotation = RotationTowardBusBody(targetLocalPosition);
         }
         else if (CurrentPreset == BusCameraPreset.DoorView)
         {
@@ -331,10 +331,27 @@ public class MobileCameraController : MonoBehaviour
         else
         {
             targetLocalPosition = new Vector3(0f, busLocalBounds.max.y + height * .2f, rear - length * .42f);
-            targetLocalRotation = Quaternion.Euler(12f, 0f, 0f);
+            targetLocalRotation = RotationTowardBusBody(targetLocalPosition);
         }
 
         if (immediate) UpdateCameraPose(true);
+    }
+
+    Quaternion RotationTowardBusBody(Vector3 cameraLocalPosition)
+    {
+        Vector3 direction = busLocalBounds.center - cameraLocalPosition;
+        return direction.sqrMagnitude > .001f
+            ? Quaternion.LookRotation(direction.normalized, Vector3.up)
+            : Quaternion.Euler(12f, 0f, 0f);
+    }
+
+    Quaternion RotationTowardCockpitRoad(Vector3 cameraLocalPosition, float front, float length, float height)
+    {
+        Vector3 roadFocus = new Vector3(0f, busLocalBounds.min.y + height * .30f, front + length * 1.3f);
+        Vector3 direction = roadFocus - cameraLocalPosition;
+        return direction.sqrMagnitude > .001f
+            ? Quaternion.LookRotation(direction.normalized, Vector3.up)
+            : Quaternion.Euler(4f, 0f, 0f);
     }
 
     public static Quaternion HorizonRotation(Quaternion vehicleRotation)

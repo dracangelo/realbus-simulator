@@ -6,6 +6,7 @@ public class MissionResult
     const string LastMissionPrefsKey = "mission.last_result.json";
 
     public string routeName;
+    public string assignedDriverName;
     public float totalScore;
     public int starRating;
 
@@ -49,6 +50,9 @@ public class MissionResult
         var missionData = MissionManager.Instance != null ? MissionManager.Instance.missionData : null;
 
         result.routeName = route != null ? RouteNaming.NormalizeName(route.routeName) : "Unknown";
+        result.assignedDriverName = DriverShiftSystem.Instance != null
+            ? DriverShiftSystem.Instance.assignedDriverName
+            : string.Empty;
         result.totalScore = ScoreTracker.Instance != null ? ScoreTracker.Instance.totalScore : 0f;
         result.starRating = ScoreTracker.Instance != null ? ScoreTracker.Instance.GetStarRating() : 1;
 

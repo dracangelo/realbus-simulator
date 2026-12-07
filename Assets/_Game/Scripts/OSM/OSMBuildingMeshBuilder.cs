@@ -74,6 +74,14 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
     [Min(0.1f)] public float streamingRefreshSeconds = 0.65f;
     [Min(10)] public int maxBuildingLoadsPerRefresh = 240;
 
+    [Header("Initial Scene Readiness")]
+    [Tooltip("Radius around the bus built before the loading screen releases. The wider city ring streams in behind play.")]
+    [Min(80f)] public float initialBuildRadius = 180f;
+    [Tooltip("Maximum distance ahead of the bus included in the initial visible ring.")]
+    [Min(100f)] public float initialViewDistance = 330f;
+    [Tooltip("Maximum mapped buildings created before the loading screen releases. Remaining buildings stream in after play starts.")]
+    [Min(8)] public int maxInitialBuildings = 48;
+
     // Millisecond budget for one slice of lazy district indexing and for mesh
     // creation inside a streaming refresh. Both used to run unbounded inside a
     // single frame, which is what made the world appear to freeze after loading.
@@ -89,11 +97,11 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
     public bool buildingsBuilt = false;
 
     /// <summary>
-    /// True once the first streaming ring around the vehicle has been indexed and
-    /// its buildings created. The world is playable at this point even though
-    /// distant districts are still waiting for lazy indexing.
+    /// True once the prioritized startup building seed is created. Remaining
+    /// mapped buildings, including the rest of the initial view ring, are then
+    /// indexed and streamed while the player can already drive.
     /// </summary>
-    public bool InitialRingReady { get; private set; }
+    public bool InitialBuildingsReady { get; private set; }
 
     /// <summary>Number of background stream cells still waiting for lazy indexing.</summary>
     public int PendingCellCount
@@ -238,7 +246,7 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
         {
             Debug.LogWarning("[OSMBuildingMeshBuilder] No building data available — skipping building build.");
             buildingsBuilt = true;
-            InitialRingReady = true;
+            InitialBuildingsReady = true;
             yield break;
         }
 
@@ -274,7 +282,7 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
 
         ResolveStreamingTarget();
         Vector3 focus = ResolveInitialBuildFocus();
-        float immediateDistSq = 430f * 430f;
+        float immediateDistSq = initialBuildRadius * initialBuildRadius;
         Vector3 viewForward = streamingTarget != null ? ViewPriority.ResolveForward(streamingTarget) : Vector3.forward;
         if (MissionManager.Instance != null && MissionManager.Instance.currentRoute != null &&
             MissionManager.Instance.currentRoute.stops != null && MissionManager.Instance.currentRoute.stops.Length > 1 &&
@@ -294,7 +302,7 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
                     viewForward = routeForward.normalized;
             }
         }
-        var immediateWays = new List<OSMWay>();
+        var immediateWays = new List<(OSMWay way, float priority)>();
         var deferredWays = new List<OSMWay>();
 
         foreach (var way in data.ways)
@@ -309,9 +317,9 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
                 // The loading overlay waits for this pass, so anything the
                 // player can see through the windscreen belongs in it even
                 // when it is just beyond the circular near ring.
-                bool visibleAhead = ViewPriority.IsInsideView(focus, viewForward, 100f, 620f, pos);
+                bool visibleAhead = ViewPriority.IsInsideView(focus, viewForward, 100f, initialViewDistance, pos);
                 if (near || visibleAhead)
-                    immediateWays.Add(way);
+                    immediateWays.Add((way, ViewPriority.Score(focus, viewForward, ViewPriority.DefaultFovDegrees, pos)));
                 else
                     deferredWays.Add(way);
             }
@@ -319,12 +327,27 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
             {
                 deferredWays.Add(way);
             }
+
         }
 
-        // 1. Process and instantiate immediate buildings around the player's bus (Frame 1)
+        immediateWays.Sort((a, b) => a.priority.CompareTo(b.priority));
+        int immediateCount = Mathf.Min(immediateWays.Count, Mathf.Max(8, maxInitialBuildings));
+        for (int i = immediateCount; i < immediateWays.Count; i++)
+            deferredWays.Add(immediateWays[i].way);
+        if (immediateCount < immediateWays.Count)
+            immediateWays.RemoveRange(immediateCount, immediateWays.Count - immediateCount);
+
+        // 1. Build the near/forward ring in short slices so a dense district does
+        // not hold the main thread for hundreds of Instantiate calls at once.
+        int builtInSlice = 0;
+        float immediateSliceStart = Time.realtimeSinceStartup;
+        // Initial readiness has a slightly larger slice than routine streaming:
+        // the ring is small and shortens the loading card, while the bounded slice
+        // still prevents an unbroken burst of object creation.
+        float immediateBudget = Mathf.Max(10f, meshBuildBudgetMs);
         for (int i = 0; i < immediateWays.Count; i++)
         {
-            var record = TryProcessBuildingWay(immediateWays[i], data, maxDistSq, ref skippedMissingNodes, ref skippedInvalidFootprint, ref skippedRoadOverlap, ref skippedDistance);
+            var record = TryProcessBuildingWay(immediateWays[i].way, data, maxDistSq, ref skippedMissingNodes, ref skippedInvalidFootprint, ref skippedRoadOverlap, ref skippedDistance);
             if (record == null) continue;
 
             recordsById[record.id] = record;
@@ -337,14 +360,22 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
             GameObject instance = CreateMappedBuildingObject(record);
             if (instance != null) activeBuildings[record.id] = instance;
             buildingCount++;
+
+            builtInSlice++;
+            if (builtInSlice >= maxBuildingsPerFrame || (Time.realtimeSinceStartup - immediateSliceStart) * 1000f >= immediateBudget)
+            {
+                builtInSlice = 0;
+                immediateSliceStart = Time.realtimeSinceStartup;
+                yield return null;
+            }
         }
 
-        // Unblock live scenery, pedestrian streaming, and city lifecycle immediately!
-        // These are the near/forward footprints the loading screen is waiting for;
-        // the wider streaming ring can keep filling in behind the overlay.
-        buildingsBuilt = true;
-        InitialRingReady = true;
-        Debug.Log($"Buildings: Immediate spawn buildings ready ({activeBuildings.Count} loaded around bus). Bus active! Indexing {deferredWays.Count} city buildings in background...");
+        // Unblock live scenery, pedestrian streaming, and city lifecycle once the
+        // priority seed exists. Non-streaming scenes remain unready until the
+        // complete dataset has been instantiated below.
+        buildingsBuilt = streamAroundVehicle;
+        InitialBuildingsReady = streamAroundVehicle;
+        Debug.Log($"Buildings: Initial spawn complete ({activeBuildings.Count} loaded within {initialBuildRadius:0}m and up to {initialViewDistance:0}m ahead). Indexing {deferredWays.Count} city buildings in background...");
 
         activeData = data;
         activeMaxDistSq = maxDistSq;
@@ -380,6 +411,8 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
 
             if (skippedRoadOverlap > 0) Debug.Log($"Buildings: Omitted {skippedRoadOverlap} footprints overlapping playable roads; source files unchanged.");
             LogDepotOverlapOnce();
+            buildingsBuilt = true;
+            InitialBuildingsReady = true;
             Debug.Log($"Buildings: Indexed {buildingCount} buildings; {activeBuildings.Count} loaded near the vehicle.");
             yield break;
         }
@@ -391,13 +424,30 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
         deferredWaysByCell.Clear();
         indexedCells.Clear();
         int unmappedWays = 0;
+        int bucketedWays = 0;
+        float bucketSliceStart = Time.realtimeSinceStartup;
+        float bucketBudget = Mathf.Max(0.5f, meshBuildBudgetMs);
         foreach (var way in deferredWays)
         {
             if (way == null || way.nodeRefs == null || way.nodeRefs.Count == 0)
+            {
+                if (++bucketedWays >= 1024 || (Time.realtimeSinceStartup - bucketSliceStart) * 1000f >= bucketBudget)
+                {
+                    bucketedWays = 0;
+                    bucketSliceStart = Time.realtimeSinceStartup;
+                    yield return null;
+                }
                 continue;
+            }
             if (!data.nodeMap.TryGetValue(way.nodeRefs[0], out var firstNode))
             {
                 unmappedWays++;
+                if (++bucketedWays >= 1024 || (Time.realtimeSinceStartup - bucketSliceStart) * 1000f >= bucketBudget)
+                {
+                    bucketedWays = 0;
+                    bucketSliceStart = Time.realtimeSinceStartup;
+                    yield return null;
+                }
                 continue;
             }
 
@@ -406,6 +456,13 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
             if (!deferredWaysByCell.TryGetValue(cell, out var cellWays))
                 deferredWaysByCell[cell] = cellWays = new List<OSMWay>();
             cellWays.Add(way);
+
+            if (++bucketedWays >= 1024 || (Time.realtimeSinceStartup - bucketSliceStart) * 1000f >= bucketBudget)
+            {
+                bucketedWays = 0;
+                bucketSliceStart = Time.realtimeSinceStartup;
+                yield return null;
+            }
         }
 
         if (skippedRoadOverlap > 0) Debug.Log($"Buildings: Omitted {skippedRoadOverlap} footprints overlapping playable roads; source files unchanged.");
@@ -595,7 +652,7 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
             }
         }
 
-        InitialRingReady = true;
+        InitialBuildingsReady = true;
         streamRefreshRunning = false;
         yield break;
     }

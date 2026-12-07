@@ -27,6 +27,18 @@ public class RouteSelectUI : MonoBehaviour
     TextMeshProUGUI routeMetrics;
     TextMeshProUGUI driveLabel;
     Button driveButton;
+    RectTransform dispatcherSheet;
+    TextMeshProUGUI dispatchRouteLabel;
+    TextMeshProUGUI dispatchBusValue;
+    TextMeshProUGUI dispatchDriverValue;
+    TextMeshProUGUI dispatchFareValue;
+    TextMeshProUGUI dispatchDepartureValue;
+    TextMeshProUGUI dispatchDurationValue;
+    TextMeshProUGUI dispatchMessage;
+    readonly List<BusSpec> dispatchableBuses = new List<BusSpec>();
+    DispatchAssignment dispatchDraft;
+    int dispatchBusIndex;
+    int dispatchDriverIndex;
 
     IEnumerator Start()
     {
@@ -101,6 +113,7 @@ public class RouteSelectUI : MonoBehaviour
         BuildBack(screen);
         BuildHeroCopy(screen);
         BuildCarousel(screen, hero);
+        BuildDispatcherSheet(screen);
     }
 
     void BuildBrand(RectTransform parent)
@@ -109,7 +122,7 @@ public class RouteSelectUI : MonoBehaviour
             UITheme.FontWeight.Bold, UITheme.TextPrimary, TextAlignmentOptions.Left);
         SelectionUIStyle.SetRect(brand.rectTransform, new Vector2(.04f, .88f), new Vector2(.38f, .96f), Vector2.zero, Vector2.zero);
         brand.characterSpacing = 1.5f;
-        TextMeshProUGUI step = SelectionUIStyle.CreateText("Step", parent, "COUNTRY  ✓    CITY  ✓    ROUTE  03", 11f,
+        TextMeshProUGUI step = SelectionUIStyle.CreateText("Step", parent, "COUNTRY  ✓    CITY  ✓    DISPATCH  03", 11f,
             UITheme.FontWeight.Bold, UITheme.WithAlpha(UITheme.TextPrimary, .72f), TextAlignmentOptions.Left);
         SelectionUIStyle.SetRect(step.rectTransform, new Vector2(.04f, .84f), new Vector2(.45f, .89f), Vector2.zero, Vector2.zero);
         step.characterSpacing = 1.2f;
@@ -154,7 +167,7 @@ public class RouteSelectUI : MonoBehaviour
             UITheme.FontWeight.Bold, UITheme.Background, TextAlignmentOptions.Center);
         SelectionUIStyle.Stretch(driveLabel.rectTransform, Vector2.zero, Vector2.one);
         driveButton.interactable = false;
-        driveButton.onClick.AddListener(ConfirmRoute);
+        driveButton.onClick.AddListener(OpenDispatcherSheet);
     }
 
     void BuildCarousel(RectTransform parent, Sprite hero)
@@ -254,7 +267,7 @@ public class RouteSelectUI : MonoBehaviour
         heroRoute.text = route.routeName;
         heroDetail.text = $"Line {BuildRouteCode(route)}  ·  {GetServiceClass(difficulty)} service  ·  Difficulty {difficulty}/5";
         routeMetrics.text = $"DISTANCE  {route.distanceKm:F1} KM    TIME  {route.estimatedTimeMinutes:F0} MIN    STOPS  {route.GetStopCount()}";
-        driveLabel.text = $"START LINE {BuildRouteCode(route)}   ›";
+        driveLabel.text = $"ASSIGN SERVICE {BuildRouteCode(route)}   ›";
         driveButton.interactable = true;
         foreach (var pair in cardFrames)
         {
@@ -289,10 +302,177 @@ public class RouteSelectUI : MonoBehaviour
         return UITheme.Error;
     }
 
-    void ConfirmRoute()
+    void BuildDispatcherSheet(RectTransform parent)
     {
-        if (!featuredRoute) return;
-        GameState.Instance?.SelectRoute(featuredRoute);
+        Image shade = CreateImage("DispatcherShade", parent, new Color(.008f, .014f, .018f, .86f));
+        SelectionUIStyle.Stretch(shade.rectTransform, Vector2.zero, Vector2.one);
+        dispatcherSheet = CreateUI("DispatcherSheet", shade.transform);
+        SelectionUIStyle.SetRect(dispatcherSheet, new Vector2(.13f, .06f), new Vector2(.87f, .94f), Vector2.zero, Vector2.zero);
+        Image panel = dispatcherSheet.gameObject.AddComponent<Image>();
+        panel.color = UITheme.SurfaceContainer;
+        Outline outline = dispatcherSheet.gameObject.AddComponent<Outline>();
+        outline.effectColor = UITheme.WithAlpha(UITheme.Accent, .75f);
+        outline.effectDistance = new Vector2(2f, -2f);
+
+        TextMeshProUGUI title = SelectionUIStyle.CreateText("Title", dispatcherSheet,
+            "DISPATCH SERVICE", 25f, UITheme.FontWeight.Bold, UITheme.Accent, TextAlignmentOptions.Left);
+        SelectionUIStyle.SetRect(title.rectTransform, new Vector2(.07f, .87f), new Vector2(.70f, .98f), Vector2.zero, Vector2.zero);
+        dispatchRouteLabel = SelectionUIStyle.CreateText("Route", dispatcherSheet,
+            "Select a route", 15f, UITheme.FontWeight.Medium, UITheme.TextSecondary, TextAlignmentOptions.Left);
+        SelectionUIStyle.SetRect(dispatchRouteLabel.rectTransform, new Vector2(.07f, .80f), new Vector2(.84f, .88f), Vector2.zero, Vector2.zero);
+
+        AddDispatchRow(dispatcherSheet, "BUS", .67f, out dispatchBusValue,
+            () => StepDispatchBus(-1), () => StepDispatchBus(1));
+        AddDispatchRow(dispatcherSheet, "DRIVER", .54f, out dispatchDriverValue,
+            () => StepDispatchDriver(-1), () => StepDispatchDriver(1));
+        AddDispatchRow(dispatcherSheet, "FARE · KES", .41f, out dispatchFareValue,
+            () => AdjustDispatchFare(-5f), () => AdjustDispatchFare(5f));
+        AddDispatchRow(dispatcherSheet, "DEPARTURE", .28f, out dispatchDepartureValue,
+            () => AdjustDispatchDeparture(-15f), () => AdjustDispatchDeparture(15f));
+        AddDispatchRow(dispatcherSheet, "TRIP TIME", .15f, out dispatchDurationValue,
+            () => AdjustDispatchDuration(-5f), () => AdjustDispatchDuration(5f));
+
+        dispatchMessage = SelectionUIStyle.CreateText("Validation", dispatcherSheet,
+            "Assignments save with this route.", 12f, UITheme.FontWeight.Medium,
+            UITheme.TextSecondary, TextAlignmentOptions.Center);
+        SelectionUIStyle.SetRect(dispatchMessage.rectTransform, new Vector2(.06f, .075f), new Vector2(.94f, .13f), Vector2.zero, Vector2.zero);
+
+        Button cancel = CreateDispatchButton(dispatcherSheet, "Cancel", "BACK", new Vector2(.64f, .01f), new Vector2(.79f, .075f), false);
+        cancel.onClick.AddListener(CloseDispatcherSheet);
+        Button dispatch = CreateDispatchButton(dispatcherSheet, "Dispatch", "DISPATCH  ›", new Vector2(.80f, .01f), new Vector2(.95f, .075f), true);
+        dispatch.onClick.AddListener(DispatchFeaturedRoute);
+
+        shade.gameObject.SetActive(false);
+    }
+
+    void AddDispatchRow(Transform parent, string label, float y, out TextMeshProUGUI value,
+        Action previous, Action next)
+    {
+        TextMeshProUGUI rowLabel = SelectionUIStyle.CreateText($"{label}_Label", parent, label,
+            13f, UITheme.FontWeight.Bold, UITheme.TextSecondary, TextAlignmentOptions.Left);
+        SelectionUIStyle.SetRect(rowLabel.rectTransform, new Vector2(.07f, y), new Vector2(.35f, y + .10f), Vector2.zero, Vector2.zero);
+        Button left = CreateDispatchButton(parent, $"{label}_Previous", "‹", new Vector2(.43f, y), new Vector2(.53f, y + .10f), false);
+        value = SelectionUIStyle.CreateText($"{label}_Value", parent, "—", 16f,
+            UITheme.FontWeight.Bold, UITheme.TextPrimary, TextAlignmentOptions.Center);
+        SelectionUIStyle.SetRect(value.rectTransform, new Vector2(.54f, y), new Vector2(.85f, y + .10f), Vector2.zero, Vector2.zero);
+        Button right = CreateDispatchButton(parent, $"{label}_Next", "›", new Vector2(.86f, y), new Vector2(.96f, y + .10f), false);
+        left.onClick.AddListener(() => previous?.Invoke());
+        right.onClick.AddListener(() => next?.Invoke());
+    }
+
+    Button CreateDispatchButton(Transform parent, string name, string label, Vector2 min, Vector2 max, bool primary)
+    {
+        Image image = CreateImage(name, parent, primary ? UITheme.Accent : UITheme.SurfaceBright);
+        SelectionUIStyle.SetRect(image.rectTransform, min, max, Vector2.zero, Vector2.zero);
+        Button button = image.gameObject.AddComponent<Button>();
+        TextMeshProUGUI text = SelectionUIStyle.CreateText("Label", image.transform, label, 14f,
+            UITheme.FontWeight.Bold, primary ? UITheme.Background : UITheme.TextPrimary, TextAlignmentOptions.Center);
+        SelectionUIStyle.Stretch(text.rectTransform, Vector2.zero, Vector2.one);
+        return button;
+    }
+
+    void OpenDispatcherSheet()
+    {
+        if (!featuredRoute || dispatcherSheet == null) return;
+        BusFleetManager fleet = BusFleetManager.EnsureExists();
+        dispatchableBuses.Clear();
+        IReadOnlyList<BusSpec> specs = fleet.GetAllBusSpecs();
+        for (int i = 0; i < specs.Count; i++)
+            if (specs[i] != null && specs[i].drivablePrefab != null && fleet.IsBusOwned(specs[i]))
+                dispatchableBuses.Add(specs[i]);
+
+        DispatcherManager dispatcher = DispatcherManager.EnsureExists();
+        dispatchDraft = dispatcher.GetOrCreateDraft(featuredRoute, activeCity);
+        dispatchBusIndex = dispatchableBuses.FindIndex(bus => bus.busId == dispatchDraft.busId);
+        if (dispatchBusIndex < 0)
+        {
+            dispatchBusIndex = 0;
+            if (dispatchableBuses.Count > 0) dispatchDraft.busId = dispatchableBuses[0].busId;
+        }
+        dispatchDriverIndex = 0;
+        bool driverFound = false;
+        for (int i = 0; i < dispatcher.Drivers.Count; i++)
+            if (dispatcher.Drivers[i].id == dispatchDraft.driverId)
+            {
+                dispatchDriverIndex = i;
+                driverFound = true;
+                break;
+            }
+        if (!driverFound && dispatcher.Drivers.Count > 0)
+            dispatchDraft.driverId = dispatcher.Drivers[0].id;
+        dispatchRouteLabel.text = $"{BuildRouteCode(featuredRoute)}  ·  {featuredRoute.routeName}  ·  {featuredRoute.GetStopCount()} stops";
+        dispatchMessage.color = UITheme.TextSecondary;
+        dispatchMessage.text = "Assignments save with this route.";
+        RefreshDispatchValues();
+        dispatcherSheet.parent.gameObject.SetActive(true);
+    }
+
+    void CloseDispatcherSheet()
+    {
+        if (dispatcherSheet != null) dispatcherSheet.parent.gameObject.SetActive(false);
+    }
+
+    void StepDispatchBus(int delta)
+    {
+        if (dispatchableBuses.Count == 0) return;
+        dispatchBusIndex = (dispatchBusIndex + delta + dispatchableBuses.Count) % dispatchableBuses.Count;
+        dispatchDraft.busId = dispatchableBuses[dispatchBusIndex].busId;
+        RefreshDispatchValues();
+    }
+
+    void StepDispatchDriver(int delta)
+    {
+        IReadOnlyList<DispatchDriver> drivers = DispatcherManager.EnsureExists().Drivers;
+        if (drivers.Count == 0) return;
+        dispatchDriverIndex = (dispatchDriverIndex + delta + drivers.Count) % drivers.Count;
+        dispatchDraft.driverId = drivers[dispatchDriverIndex].id;
+        RefreshDispatchValues();
+    }
+
+    void AdjustDispatchFare(float delta)
+    {
+        dispatchDraft.fareKES = Mathf.Clamp(dispatchDraft.fareKES + delta, 1f, 2000f);
+        RefreshDispatchValues();
+    }
+
+    void AdjustDispatchDeparture(float delta)
+    {
+        dispatchDraft.departureTimeMinutes = Mathf.Repeat(dispatchDraft.departureTimeMinutes + delta, 1440f);
+        RefreshDispatchValues();
+    }
+
+    void AdjustDispatchDuration(float delta)
+    {
+        dispatchDraft.targetDurationMinutes = Mathf.Clamp(dispatchDraft.targetDurationMinutes + delta, 5f, 180f);
+        RefreshDispatchValues();
+    }
+
+    void RefreshDispatchValues()
+    {
+        if (dispatchDraft == null) return;
+        dispatchBusValue.text = dispatchableBuses.Count > 0
+            ? dispatchableBuses[dispatchBusIndex].displayName
+            : "NO OWNED BUS";
+        IReadOnlyList<DispatchDriver> drivers = DispatcherManager.EnsureExists().Drivers;
+        dispatchDriverValue.text = drivers.Count > 0 ? drivers[dispatchDriverIndex].displayName : "NO DRIVER";
+        dispatchFareValue.text = $"KES {dispatchDraft.fareKES:0}";
+        int hour = Mathf.FloorToInt(dispatchDraft.departureTimeMinutes / 60f) % 24;
+        int minute = Mathf.FloorToInt(dispatchDraft.departureTimeMinutes % 60f);
+        int hour12 = hour % 12;
+        if (hour12 == 0) hour12 = 12;
+        dispatchDepartureValue.text = $"{hour12:00}:{minute:00} {(hour >= 12 ? "PM" : "AM")}";
+        dispatchDurationValue.text = $"{dispatchDraft.targetDurationMinutes:0} MIN";
+    }
+
+    void DispatchFeaturedRoute()
+    {
+        if (!featuredRoute || dispatchDraft == null) return;
+        if (!DispatcherManager.EnsureExists().TryDispatch(featuredRoute, dispatchDraft, activeCity, out string error))
+        {
+            dispatchMessage.text = error;
+            dispatchMessage.color = UITheme.Error;
+            return;
+        }
         StartCoroutine(Transition(() => SceneLoader.Instance?.LoadGameChecked()));
     }
 

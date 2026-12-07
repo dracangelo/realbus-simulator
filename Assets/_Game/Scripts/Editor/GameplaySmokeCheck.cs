@@ -159,6 +159,18 @@ public static class GameplaySmokeCheck
         EditorApplication.EnterPlaymode();
     }
 
+    /// <summary>Measures scene-to-playable time and checks the driving camera framing, then exits.</summary>
+    public static void RunStartup()
+    {
+        if (!Application.isBatchMode)
+        {
+            Debug.LogError("GameplaySmokeCheck.RunStartup is a batch-only check; it exits Unity when finished.");
+            return;
+        }
+        SessionState.SetBool("RealBus.SmokeStartup", true);
+        Run();
+    }
+
     public static void RunExtended()
     {
         SessionState.SetBool("RealBus.SmokeExtended", true);
@@ -333,6 +345,18 @@ public static class GameplaySmokeCheck
         }
         if (!sampled)
         {
+            if (SessionState.GetBool("RealBus.SmokeStartup", false))
+            {
+                bool cameraPassed = CheckStartupCameraFraming(bus);
+                bool buildingReady = OSMBuildingMeshBuilder.Instance != null && OSMBuildingMeshBuilder.Instance.InitialBuildingsReady;
+                Debug.Log($"SMOKE STARTUP elapsed={elapsed:F1}s playable={ready} buildings={buildingReady} " +
+                    $"initialBuildings={OSMBuildingMeshBuilder.Instance?.ActiveBuildingCount ?? 0} " +
+                    $"map={MapTileLoader.Instance?.NearTilesLoaded} cameraPassed={cameraPassed}");
+                SessionState.SetBool("RealBus.SmokeStartup", false);
+                SessionState.SetBool("RealBus.SmokeCheck", false);
+                EditorApplication.Exit(ready && buildingReady && cameraPassed ? 0 : 2);
+                return;
+            }
             ApplyEnvironmentOverrides();
             peakSpeed = 0f; maxCameraRoll = 0f; highestGear = 0; lastTelemetrySecond = -1;
             sampled = true;
@@ -719,6 +743,38 @@ public static class GameplaySmokeCheck
         SessionState.SetBool("RealBus.SmokeHandling", false);
         LogPerformance();
         EditorApplication.Exit(passed ? 0 : 2);
+    }
+
+    static bool CheckStartupCameraFraming(BusController bus)
+    {
+        MobileCameraController controller = MobileCameraController.Instance;
+        Camera camera = Camera.main;
+        if (bus == null || controller == null || camera == null) return false;
+
+        Bounds visualBounds = new Bounds(bus.transform.position, Vector3.zero);
+        Renderer[] renderers = bus.modelRoot != null
+            ? bus.modelRoot.GetComponentsInChildren<Renderer>(true)
+            : bus.GetComponentsInChildren<Renderer>(true);
+        bool hasRenderer = false;
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            if (renderers[i] == null || !renderers[i].enabled) continue;
+            if (!hasRenderer) { visualBounds = renderers[i].bounds; hasRenderer = true; }
+            else visualBounds.Encapsulate(renderers[i].bounds);
+        }
+        if (!hasRenderer) return false;
+
+        controller.SetPreset(BusCameraPreset.Exterior);
+        float exteriorAim = Vector3.Angle(camera.transform.forward, visualBounds.center - camera.transform.position);
+        controller.SetPreset(BusCameraPreset.WideChase);
+        float wideAim = Vector3.Angle(camera.transform.forward, visualBounds.center - camera.transform.position);
+        controller.SetPreset(BusCameraPreset.Cockpit);
+        float cockpitHeading = Vector3.Angle(
+            Vector3.ProjectOnPlane(camera.transform.forward, Vector3.up),
+            Vector3.ProjectOnPlane(bus.transform.forward, Vector3.up));
+        bool passed = exteriorAim <= 5f && wideAim <= 5f && cockpitHeading <= 8f;
+        Debug.Log($"SMOKE cameraFraming exteriorAim={exteriorAim:F1}deg wideAim={wideAim:F1}deg cockpitHeading={cockpitHeading:F1}deg passed={passed}");
+        return passed;
     }
 
     /// <summary>

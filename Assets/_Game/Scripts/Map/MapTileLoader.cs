@@ -63,6 +63,7 @@ public class MapTileLoader : MonoBehaviour
     private readonly Dictionary<Vector2Int, GameObject> activeTiles = new Dictionary<Vector2Int, GameObject>();
     private readonly HashSet<Vector2Int> requestedTiles = new HashSet<Vector2Int>();
     private OfflineCacheManager cacheManager;
+    private TileStreamManager tileStreamManager;
     private int centerTileX, centerTileY;
     private int activeZoom = -1;
     private int loadVersion;
@@ -167,6 +168,10 @@ public class MapTileLoader : MonoBehaviour
         transform.localScale = Vector3.one;
 
         cacheManager = OfflineCacheManager.EnsureInstance();
+        tileStreamManager = FindAnyObjectByType<TileStreamManager>();
+        if (tileStreamManager == null)
+            tileStreamManager = gameObject.AddComponent<TileStreamManager>();
+        tileStreamManager.BindLoader(this);
 
         if (loadOnAwake)
             BeginInitialLoad();
@@ -445,7 +450,7 @@ public class MapTileLoader : MonoBehaviour
         Texture2D tex = null;
         if (preferOfflineCache && Cache != null)
         {
-            yield return Cache.GetTileTexture(zoom, tileX, tileY, activePixelRatio, t =>
+            yield return Cache.GetTileTexture(zoom, tileX, tileY, activePixelRatio, true, t =>
             {
                 // The loader can be destroyed while a shared cache download is in
                 // flight. The callback still runs on the cache object, so a texture
@@ -488,7 +493,7 @@ public class MapTileLoader : MonoBehaviour
                         byte[] bytes = request.downloadHandler != null ? request.downloadHandler.data : null;
                         if (MapDownloadPolicy.LooksLikeImage(bytes))
                         {
-                            tex = DecodeTile(bytes);
+                            tex = DecodeTile(bytes, false);
                             if (tex != null) break;
                         }
                         failure = MapTileFailureKind.InvalidResponse;
@@ -649,6 +654,8 @@ public class MapTileLoader : MonoBehaviour
             Destroy(quad.GetComponent<Collider>());
         if (tileLayer > 0) quad.layer = tileLayer;
         activeTiles[key] = quad;
+        if (tileStreamManager != null)
+            tileStreamManager.RegisterTile(quad, tex, tileX, tileY);
 
         if (tileX == centerTileX && tileY == centerTileY)
         {
@@ -715,6 +722,8 @@ public class MapTileLoader : MonoBehaviour
         activeTiles.Remove(key);
         if (tile == null) return;
 
+        if (tileStreamManager != null)
+            tileStreamManager.UnregisterTile(tile);
         var renderer = tile.GetComponent<Renderer>();
         if (renderer != null && renderer.sharedMaterial != null)
         {
@@ -737,6 +746,18 @@ public class MapTileLoader : MonoBehaviour
         LastMapError = null;
         tileFailureLogCount = 0;
         loggedAuthFailureHint = false;
+    }
+
+    /// <summary>Loads the cached full-resolution source for a tile returning to Tier 1.</summary>
+    public void RequestFullTileTexture(int tileX, int tileY, System.Action<Texture2D> onDone)
+    {
+        if (!isActiveAndEnabled || Cache == null)
+        {
+            onDone?.Invoke(null);
+            return;
+        }
+
+        StartCoroutine(Cache.GetTileTexture(zoomLevel, tileX, tileY, activePixelRatio, true, onDone));
     }
 
 
@@ -793,16 +814,16 @@ public class MapTileLoader : MonoBehaviour
             plane.SetActive(false);
     }
 
-    static Texture2D DecodeTile(byte[] bytes)
+    static Texture2D DecodeTile(byte[] bytes, bool markNonReadable = true)
     {
         if (!MapDownloadPolicy.LooksLikeImage(bytes))
             return null;
 
         var texture = new Texture2D(2, 2, TextureFormat.RGBA32, true);
-        // Map tiles are sampled by the ground material only; no gameplay code reads
-        // their pixels. A non-readable texture halves the CPU-side copy and lets
-        // Unity release the backing store after upload.
-        if (texture.LoadImage(bytes, true))
+        // The TileStreamManager needs readable Tier 1 pixels to build its compact
+        // background variants. It destroys the full texture after the worker result
+        // is installed, so only the close ring keeps the CPU copy.
+        if (texture.LoadImage(bytes, markNonReadable))
             return texture;
 
         Destroy(texture);

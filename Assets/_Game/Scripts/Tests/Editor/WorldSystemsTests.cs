@@ -39,7 +39,7 @@ public class WorldSystemsTests
         milestones.roadsBuilt = true;
         Assert.AreEqual("LOADING BUILDINGS...", WorldReadiness.Evaluate(milestones).status);
 
-        milestones.buildingsRingReady = true;
+        milestones.initialBuildingsReady = true;
         Assert.AreEqual("DOWNLOADING MAP TILES...", WorldReadiness.Evaluate(milestones).status);
 
         milestones.tilesLoaded = true;
@@ -65,7 +65,7 @@ public class WorldSystemsTests
             mapInitialised = true,
             gpsReady = true,
             roadsBuilt = true,
-            buildingsRingReady = true,
+            initialBuildingsReady = true,
             tilesLoaded = true,
             preloadRequired = true,
             preloadReady = false,
@@ -121,7 +121,7 @@ public class WorldSystemsTests
             mapInitialised = true,
             gpsReady = true,
             roadsBuilt = true,
-            buildingsRingReady = true,
+            initialBuildingsReady = true,
             tilesLoaded = false,
             mapFailed = true
         };
@@ -144,7 +144,7 @@ public class WorldSystemsTests
         if (step >= 5) milestones.mapInitialised = true;
         if (step >= 6) milestones.gpsReady = true;
         if (step >= 7) milestones.roadsBuilt = true;
-        if (step >= 8) milestones.buildingsRingReady = true;
+        if (step >= 8) milestones.initialBuildingsReady = true;
         if (step >= 9) milestones.tilesLoaded = true;
         if (step >= 10) milestones.hudReady = true;
     }
@@ -162,7 +162,7 @@ public class WorldSystemsTests
             mapInitialised = true,
             gpsReady = true,
             roadsBuilt = true,
-            buildingsRingReady = true,
+            initialBuildingsReady = true,
             tilesLoaded = true,
             depotRequired = false,
             depotBuilt = false
@@ -197,7 +197,7 @@ public class WorldSystemsTests
             mapInitialised = true,
             gpsReady = true,
             roadsBuilt = true,
-            buildingsRingReady = true,
+            initialBuildingsReady = true,
             tilesLoaded = true,
             preloadRequired = true,
             preloadReady = false,

@@ -9,6 +9,7 @@ public class TrafficStressTest : MonoBehaviour
 {
     public VehiclePool vehiclePool;
     public bool autoStart = true;
+    [Min(1f)] public float poolWarmupTimeoutSeconds = 240f;
     public int startVehicles = 10, stepVehicles = 5, maxVehicles = 50;
     public float settleSecondsPerStep = 12f;
     public int sampleFrames = 300;
@@ -18,7 +19,29 @@ public class TrafficStressTest : MonoBehaviour
     public float cliffThresholdPercentDrop = 20f;
     public bool Running { get; private set; }
     public string LastReportPath { get; private set; }
-    void Start() { if (autoStart) Begin(); }
+    void Start()
+    {
+        if (autoStart) StartCoroutine(BeginWhenPoolIsReady());
+    }
+
+    IEnumerator BeginWhenPoolIsReady()
+    {
+        float deadline = Time.realtimeSinceStartup + Mathf.Max(1f, poolWarmupTimeoutSeconds);
+        while (Time.realtimeSinceStartup < deadline)
+        {
+            if (vehiclePool == null)
+                vehiclePool = FindAnyObjectByType<VehiclePool>();
+            if (vehiclePool != null && vehiclePool.WarmupComplete && vehiclePool.GetPoolCount() > 0)
+            {
+                Begin();
+                yield break;
+            }
+            yield return null;
+        }
+
+        Debug.LogError("Traffic stress benchmark could not find a warmed VehiclePool before the timeout.");
+    }
+
     public void Begin() { if (!Running && vehiclePool != null) StartCoroutine(RunBenchmark()); }
     IEnumerator RunBenchmark()
     {

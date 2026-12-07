@@ -2,13 +2,10 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// Live route minimap drawn straight into the UI mesh — no second camera, no
-/// render texture, no extra draw pass.
-///
-/// The map rotates with the bus so "up" is always the direction of travel, which
-/// is what a driver actually reads at a glance. The route is drawn as a line the
-/// player can follow: the distance already covered is dimmed, the road still to
-/// drive is bright and carries direction chevrons, and the next stop is pinned.
+/// Route minimap drawn straight into the UI mesh — no second camera, render
+/// texture, or extra draw pass. It supports both a live bus-centred navigator and
+/// a fixed north-up route overview where the route line stays still as the bus
+/// marker moves along it.
 ///
 /// Geometry is authored in world metres and projected through <see cref="ProjectWorld"/>
 /// so the projection stays a pure function that unit tests can pin down.
@@ -18,6 +15,9 @@ public class RuntimeMinimapGraphic : MaskableGraphic
     public BusController bus;
     public MissionManager mission;
     public BusRoute route;
+
+    [Tooltip("Draw the whole route in a fixed north-up frame; only the bus marker moves.")]
+    public bool staticRouteOverview;
 
     [Tooltip("World metres from the bus to the edge of the minimap.")]
     public float worldRadiusMeters = 450f;
@@ -68,6 +68,12 @@ public class RuntimeMinimapGraphic : MaskableGraphic
 
         float yaw = rotateWithHeading ? bus.transform.eulerAngles.y : 0f;
         Vector3 busPosition = bus.transform.position;
+
+        if (staticRouteOverview)
+        {
+            DrawStaticRouteOverview(vh, busPosition, radius);
+            return;
+        }
 
         // The streets around the bus come first: a real map in free drive, where
         // there is no route to draw, and a readable backdrop under the route when
@@ -197,6 +203,78 @@ public class RuntimeMinimapGraphic : MaskableGraphic
         // frame, and route geometry can carry tens of thousands of points.
         return ResolveFallback(activeRoute);
     }
+
+    void DrawStaticRouteOverview(VertexHelper vh, Vector3 busPosition, float radius)
+    {
+        BusRoute activeRoute = ResolveRoute();
+        Vector3[] path = ResolveStaticRoutePath(activeRoute);
+        if (path == null || path.Length < 2)
+        {
+            AddBusArrow(vh, busColor);
+            AddNorthMarker(vh, radius, 0f);
+            return;
+        }
+
+        Vector2 min = new Vector2(path[0].x, path[0].z);
+        Vector2 max = min;
+        for (int i = 1; i < path.Length; i++)
+        {
+            min = Vector2.Min(min, new Vector2(path[i].x, path[i].z));
+            max = Vector2.Max(max, new Vector2(path[i].x, path[i].z));
+        }
+
+        Vector2 center = (min + max) * 0.5f;
+        Vector2 span = max - min;
+        float largestSpan = Mathf.Max(span.x, span.y, 30f);
+        float scale = radius * 1.55f / largestSpan;
+
+        for (int i = 1; i < path.Length; i++)
+        {
+            Vector2 a = ProjectRouteOverview(path[i - 1], center, scale);
+            Vector2 b = ProjectRouteOverview(path[i], center, scale);
+            if (ClipSegmentToCircle(a, b, radius - 10f, out Vector2 ca, out Vector2 cb))
+                AddLine(vh, ca, cb, 4f, routeColor);
+        }
+
+        if (activeRoute.stops != null && GPSManager.Instance != null)
+        {
+            for (int i = 0; i < activeRoute.stops.Length; i++)
+            {
+                var stop = activeRoute.stops[i];
+                if (stop == null) continue;
+                Vector3 world = GPSManager.Instance.GpsToWorld(stop.latitude, stop.longitude);
+                Vector2 point = ProjectRouteOverview(world, center, scale);
+                if (point.magnitude > radius - 12f) continue;
+                AddCircle(vh, point, 4.5f, stopColor, 16);
+            }
+        }
+
+        Vector2 busPoint = ProjectRouteOverview(busPosition, center, scale);
+        if (busPoint.magnitude <= radius - 8f)
+            AddBusArrowAt(vh, busPoint, bus.transform.eulerAngles.y, busColor);
+        AddNorthMarker(vh, radius, 0f);
+    }
+
+    BusRoute ResolveRoute()
+    {
+        MissionManager activeMission = mission != null ? mission : MissionManager.Instance;
+        if (activeMission != null && activeMission.currentRoute != null)
+            return activeMission.currentRoute;
+        if (route != null) return route;
+        return GameState.Instance != null ? GameState.Instance.selectedRoute : null;
+    }
+
+    Vector3[] ResolveStaticRoutePath(BusRoute activeRoute)
+    {
+        if (activeRoute == null) return null;
+        if (activeRoute.EnsureWorldPathPoints() && activeRoute.HasUsableWorldPath() &&
+            activeRoute.pathPoints != null && activeRoute.pathPoints.Length >= 2)
+            return activeRoute.pathPoints;
+        return ResolveFallback(activeRoute);
+    }
+
+    static Vector2 ProjectRouteOverview(Vector3 world, Vector2 center, float scale)
+        => (new Vector2(world.x, world.z) - center) * scale;
 
     BusRoute fallbackRoute;
     Vector3[] fallbackPath;
@@ -335,6 +413,19 @@ public class RuntimeMinimapGraphic : MaskableGraphic
         vh.AddVert(new Vector2(8f, -8f), tint, Vector2.zero);
         vh.AddTriangle(s, s + 1, s + 2);
         vh.AddTriangle(s, s + 2, s + 3);
+    }
+
+    static void AddBusArrowAt(VertexHelper vh, Vector2 center, float headingDegrees, Color tint)
+    {
+        float radians = headingDegrees * Mathf.Deg2Rad;
+        Vector2 forward = new Vector2(Mathf.Sin(radians), Mathf.Cos(radians));
+        Vector2 right = new Vector2(forward.y, -forward.x);
+        AddCircle(vh, center, 9f, new Color(0.02f, 0.05f, 0.08f, 0.9f), 20);
+        int s = vh.currentVertCount;
+        vh.AddVert(center + forward * 10f, tint, Vector2.zero);
+        vh.AddVert(center - forward * 7f - right * 6f, tint, Vector2.zero);
+        vh.AddVert(center - forward * 7f + right * 6f, tint, Vector2.zero);
+        vh.AddTriangle(s, s + 1, s + 2);
     }
 
     // ── Pure geometry (unit-testable) ─────────────────────────────────

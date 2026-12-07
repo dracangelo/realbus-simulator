@@ -89,6 +89,24 @@ LD_PRELOAD="$XML" xvfb-run -a /home/drac/Unity/Hub/Editor/6000.6.0f1/Editor/Unit
 
 `RunExtended` drives for 20 seconds instead of 6, `RunHandling` isolates the drivetrain on a closed course, and `RunLiveCity` checks the streamed-city props. The run exits itself: status `0` passed, `2` failed, and every measurement is written to the log as `SMOKE ...` lines.
 
+`RunStartup` stops at the first playable frame, reports scene-to-playable timing and initial building count, and numerically checks exterior/wide-chase aim and cockpit heading. It is useful for profiling loading changes without running the full driving audit. Latest Unity 6000.6.0f1 headless result (2026-12-05): `WORLD READY at 49.9s`, `SMOKE STARTUP elapsed=38.9s playable=True buildings=True initialBuildings=33 map=True cameraPassed=True`; framing errors were 0.2° exterior, 0.2° wide chase and 2.1° cockpit heading. The preceding run with the earlier 107-building startup ring reported world ready at 57.1s. The latest run therefore reduced the reported world-ready time by 7.2s; its near-field warm-up still hit the advisory 11.1s budget while map, buildings, infill and scenery continued loading.
+
+```bash
+REALBUS_SMOKE_SKIP_CAPTURE=1 LD_PRELOAD="$XML" xvfb-run -a "$UNITY" \
+  -batchmode -projectPath "$PWD" \
+  -executeMethod GameplaySmokeCheck.RunStartup -logFile /tmp/smoke-startup.log
+```
+
+### Dispatcher assignments
+
+Route selection opens the dispatch sheet before gameplay. It saves one assignment per city/route containing an owned drivable bus, roster driver, KES fare, departure time and trip duration. The selected bus is applied through `BusFleetManager`; fare and timetable override route defaults without editing the route asset; the assigned driver is stored on the shift and included in its result. The roster is currently a small built-in set of driver profiles; the player still drives the assigned bus.
+
+The menu-flow integration smoke dispatches a real route, enters `GameScene`, and verifies that bus, driver, fare and final scheduled arrival all match the assignment. Latest result (2026-12-05): `dispatchAudit bus=True driver=True fare=True schedule=True`, menu flow exited 0. `DispatcherTests` also passes **2/2**, covering city-scoped stable assignment keys.
+
+### On-device traffic budget benchmark
+
+Build `TrafficStressTest_A54.unity` from **Tools → RealBus → Build Traffic Stress Test Scene (A54)**. It copies the production `GameScene`, waits for the real traffic pool to finish warming, then measures 10–120 active vehicles in steps of 10. Each step settles for 12 seconds and samples 300 frames; the CSV records device model, full-AI/spline/dormant counts, average FPS, p95 frame time, passengers and weather. The report is written under `Application.persistentDataPath`. A count below 30 FPS or a 20% drop from the prior count is marked as the cliff. The production pool currently uses 12 full-AI vehicles by default, with a global full-AI ceiling of 20. **An A54 run is still required before treating the measured cliff as the supported device budget.**
+
 The environment can be pinned for a run, which is how day, night and storm are checked without waiting for the clock or the weather:
 
 ```bash

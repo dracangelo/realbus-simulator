@@ -6,9 +6,9 @@ using UnityEngine.SceneManagement;
 /// <summary>
 /// Warms the assets the player will see first, before the loading overlay
 /// dismisses. The scene's readiness milestones say the systems have started;
-/// this coordinator adds the part the player actually notices - the near map
-/// tiles, the buildings in the windscreen, the first traffic and the roadside
-/// props all being present rather than streaming in after the countdown.
+/// this coordinator adds near map tiles, a priority seed of buildings, first
+/// traffic and roadside props. Remaining city detail continues streaming after
+/// handover so dense districts do not hold the player at the loading screen.
 ///
 /// Every wait has a ceiling. A slow network must never trap the player on a
 /// loading screen, so once a stage times out the next one starts and the
@@ -154,7 +154,7 @@ public class WorldPreloadCoordinator : MonoBehaviour
             MapFailureMessage = MapUnavailable ? map.LastMapError : null;
             mapComplete = map == null || map.NearTilesLoaded || MapUnavailable;
             roadsComplete = roads == null || roads.roadsBuilt;
-            buildingsComplete = buildings == null || buildings.InitialRingReady;
+            buildingsComplete = buildings == null || buildings.InitialBuildingsReady;
             infillComplete = infill == null || infill.InitialFillComplete;
             trafficComplete = traffic == null || traffic.WarmupComplete;
             sceneryComplete = scenery == null || scenery.InitialPassComplete;
@@ -211,7 +211,7 @@ public class WorldPreloadCoordinator : MonoBehaviour
             mapComplete = map.NearTilesLoaded || MapUnavailable;
         }
         if (roads != null) roadsComplete = roads.roadsBuilt;
-        if (buildings != null) buildingsComplete = buildings.InitialRingReady;
+        if (buildings != null) buildingsComplete = buildings.InitialBuildingsReady;
         if (infill != null) infillComplete = infill.InitialFillComplete;
         if (traffic != null) trafficComplete = traffic.WarmupComplete;
         if (scenery != null) sceneryComplete = scenery.InitialPassComplete;

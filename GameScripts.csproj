@@ -161,6 +161,7 @@
     <Compile Include="Assets/_Game/Scripts/Map/PhotoModeController.cs" />
     <Compile Include="Assets/_Game/Scripts/Debug/RuntimeOsmPoiVisualizer.cs" />
     <Compile Include="Assets/_Game/Scripts/Traffic/TrafficStressTest.cs" />
+    <Compile Include="Assets/_Game/Scripts/Map/DispatcherManager.cs" />
     <Compile Include="Assets/_Game/Scripts/Passengers/PassengerVisualPool.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/MapboxTileRequest.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/MapOrigin.cs" />
@@ -250,6 +251,7 @@
     <Compile Include="Assets/_Game/Scripts/Map/MissionDrivingMonitor.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/GarageProgressionPanel.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/RouteArrowOverlay.cs" />
+    <Compile Include="Assets/_Game/Scripts/Map/TileStreamManager.cs" />
     <Compile Include="Assets/_Game/Scripts/OSM/RoadElevationLookup.cs" />
     <Compile Include="Assets/_Game/Scripts/OSM/DemSampler.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/CinematicColorGrade.cs" />
