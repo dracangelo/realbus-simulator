@@ -96,7 +96,6 @@ public class MapTestBootstrap : MonoBehaviour
         detector.busController = bus;
         var grip = bus.gameObject.AddComponent<RoadSurfaceFrictionController>();
         grip.busController = bus; grip.surfaceDetector = detector;
-        grip.baseForwardStiffness = 1.2f; grip.baseSidewaysStiffness = 1f;
         var gps = bus.gameObject.AddComponent<GpsTracker>();
         gps.busTransform = bus.transform; gps.converter = converter;
         // Raster tiles are no longer previewed here: the streaming manager this harness used to

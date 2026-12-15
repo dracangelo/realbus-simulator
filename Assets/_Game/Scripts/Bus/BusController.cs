@@ -27,6 +27,37 @@ public class BusController : MonoBehaviour
     [Tooltip("Low-speed torque-converter assistance used to get a heavy bus moving from rest.")]
     [Min(0f)] public float launchAssistAcceleration = 0.85f;
 
+    [Header("Pedal & Powertrain Response")]
+    [Tooltip("Seconds for the throttle to go from closed to wide open: turbo spool and torque-converter take-up. Keys and touch buttons are on/off, so this is what makes a heavy bus pull away instead of jumping.")]
+    [Min(0f)] public float throttleRiseSeconds = 0.9f;
+    [Min(0f)] public float throttleFallSeconds = 0.25f;
+    [Tooltip("Air brakes build pressure in two stages: quickly to this fraction (a normal stop)...")]
+    [Range(0f, 1f)] public float brakeInitialPressure = 0.3f;
+    [Min(0f)] public float brakeInitialSeconds = 0.18f;
+    [Tooltip("...then more slowly to full pressure while the pedal is held, so a tap is a gentle stop and only a held pedal is an emergency stop.")]
+    [Min(0f)] public float brakeFullPressureSeconds = 1.3f;
+    [Min(0f)] public float brakeReleaseSeconds = 0.35f;
+    [Tooltip("Idle creep in Drive/Reverse with both pedals released, as the steepest grade (rise/run) it can hold. An automatic bus creeps at walking pace in stop-and-go traffic.")]
+    [Range(0f, 0.1f)] public float idleCreepGrade = 0.035f;
+    [Tooltip("Creep fades out by this speed (km/h).")]
+    [Min(0.5f)] public float idleCreepSpeedKmh = 5f;
+    [Tooltip("Hold the bus on its brakes while the passenger doors are open and it is (nearly) stopped, like a real bus stop brake. Throttle releases it.")]
+    public bool doorBrake = true;
+    [Tooltip("Seconds of reduced drive while the automatic gearbox changes gear.")]
+    [Min(0f)] public float shiftTorqueDipSeconds = 0.45f;
+    [Tooltip("Fraction of drive torque lost at the start of a gear change.")]
+    [Range(0f, 1f)] public float shiftTorqueDipDepth = 0.55f;
+    [Tooltip("Engine drag torque at the crank at max RPM with the throttle closed. Multiplied through the gearbox, so a lower gear brakes harder.")]
+    [Min(0f)] public float engineBrakeCrankTorque = 160f;
+    [Tooltip("Fastest the front wheels can turn, in degrees per second. A bus steering box is slow; full lock takes over a second.")]
+    [Min(1f)] public float maxSteerRateDegPerSec = 36f;
+
+    /// <summary>Throttle actually applied this step, 0..1, after spool-up.</summary>
+    public float ThrottlePedal { get; private set; }
+    /// <summary>Service brake pressure this step, 0..1, after air-brake build-up.</summary>
+    public float BrakePedal { get; private set; }
+    float shiftDipTimer;
+
     [Header("Data")]
     public EngineSystem engineData;
     public TransmissionSystem transmissionData;
@@ -45,9 +76,22 @@ public class BusController : MonoBehaviour
     public WheelCollider[] rearWheels;    // rear 4 for parking brake
 
     [Header("Braking")]
-    public float maxBrakeTorque = 12000f;
-    public float retarderStrength = 3000f;
+    public float maxBrakeTorque = 36000f;
+    [Tooltip("Retarder torque at the driven wheels (Nm) once the bus is above retarderFullEffectKmh. " +
+             "10 500 Nm gives a 13 t city bus about 1.5 m/s², in the 1-2 m/s² range of a real hydrodynamic retarder.")]
+    public float retarderStrength = 10500f;
+    [Tooltip("Speed (km/h) at which the retarder reaches full torque. Below it the torque fades toward zero: " +
+             "a hydrodynamic retarder cannot hold a stopped bus.")]
+    [Min(1f)] public float retarderFullEffectKmh = 35f;
     private bool retarderActive = false;
+    // Speed the auto-retarder holds on a descent: the speed it engaged at.
+    private float retarderHoldKmh;
+    // Set while the retarder is on because of a descent rather than the driver, so
+    // the auto logic only ever releases what it engaged itself.
+    private bool retarderAutoEngaged = false;
+    // The driver switched the retarder off on a descent; respect that until the
+    // descent ends instead of re-engaging on the next physics step.
+    private bool retarderAutoSuppressed = false;
     private bool parkingBrakeActive = false;
     [Tooltip("Releases the parking brake when the driver applies throttle from a standstill. Route starts drop the bus in a depot bay with the brake on, so without this the bus cannot be driven out until the park-brake key is found.")]
     public bool releaseParkingBrakeOnThrottle = true;
@@ -202,6 +246,25 @@ public class BusController : MonoBehaviour
         if (!TryGetComponent(out BusStabilityAssist stability))
             stability = gameObject.AddComponent<BusStabilityAssist>();
         stability.Bind(this, rb);
+
+        // Drag and crosswind (section 2.7). The component reads the weather's wind;
+        // ApplyAerodynamics below only stands in if it is later disabled.
+        if (!TryGetComponent(out AerodynamicsSystem _))
+            gameObject.AddComponent<AerodynamicsSystem>();
+
+        // Surface grip, rolling resistance and ride roughness. Editor setup tools
+        // add the first two to production buses; make sure every bus has all three.
+        if (!TryGetComponent(out RoadSurfaceDetector detector))
+            detector = gameObject.AddComponent<RoadSurfaceDetector>();
+        if (detector.busController == null) detector.busController = this;
+        if (!TryGetComponent(out RoadSurfaceFrictionController friction))
+            friction = gameObject.AddComponent<RoadSurfaceFrictionController>();
+        if (friction.busController == null) friction.busController = this;
+        if (friction.surfaceDetector == null) friction.surfaceDetector = detector;
+        if (!TryGetComponent(out BusSurfaceLoads surfaceLoads))
+            surfaceLoads = gameObject.AddComponent<BusSurfaceLoads>();
+        surfaceLoads.bus = this;
+        surfaceLoads.friction = friction;
 
         CaptureModelRootBasePosition();
     }
@@ -364,8 +427,8 @@ public class BusController : MonoBehaviour
             steerInput = Mathf.Abs(mobileSteering) > 0.01f ? mobileSteering : keyboardSteer;
             if (keyboard != null)
             {
-                if (transmissionData != null && keyboard.eKey.wasPressedThisFrame) transmissionData.ShiftUp();
-                if (transmissionData != null && keyboard.qKey.wasPressedThisFrame) transmissionData.ShiftDown();
+                if (transmissionData != null && keyboard.eKey.wasPressedThisFrame) ManualShift(up: true);
+                if (transmissionData != null && keyboard.qKey.wasPressedThisFrame) ManualShift(up: false);
                 if (keyboard.rKey.wasPressedThisFrame) ToggleRetarder();
                 if (keyboard.pKey.wasPressedThisFrame) SetParkingBrake(!parkingBrakeActive);
                 if (keyboard.hKey.wasPressedThisFrame) HonkHorn();
@@ -412,12 +475,15 @@ public class BusController : MonoBehaviour
             ServiceBrakeInterlock = false;
 
         currentSpeedKmh = rb.linearVelocity.magnitude * 3.6f;
+        UpdatePedals();
         UpdateParkingBrakeRelease();
         UpdateRPM();
         shiftCooldown -= Time.fixedDeltaTime;
+        shiftDipTimer = Mathf.Max(0f, shiftDipTimer - Time.fixedDeltaTime);
         if (shiftCooldown <= 0f && transmissionData.UpdateAutomatic(currentRPM, engineData.maxRPM, currentSpeedKmh))
         {
             shiftCooldown = 0.75f;
+            shiftDipTimer = shiftTorqueDipSeconds;
             UpdateRPM();
         }
         UpdateBrakeFade();
@@ -425,23 +491,7 @@ public class BusController : MonoBehaviour
         ApplySteering();
         ApplyBrakes();
 
-        // Section 3.4: automatic retarder engagement on descents. When the bus is
-        // rolling downhill steeper than the threshold and above the minimum speed,
-        // the retarder engages without driver input so the bus does not overspeed.
-        if (!retarderActive &&
-            currentSpeedKmh > autoRetarderMinSpeedKmh &&
-            CurrentRoadGrade < autoRetarderEngageGrade)
-        {
-            retarderActive = true;
-        }
-        else if (retarderActive &&
-                 (currentSpeedKmh <= autoRetarderMinSpeedKmh * 0.5f ||
-                  CurrentRoadGrade > autoRetarderEngageGrade + 0.02f))
-        {
-            retarderActive = false;
-        }
-
-        ApplyRetarder();
+        UpdateAutoRetarder();
         ApplyRetarder();
         ApplyParkingBrake();
 
@@ -462,6 +512,10 @@ public class BusController : MonoBehaviour
                 if (wheel != null) wheel.brakeTorque = Mathf.Max(wheel.brakeTorque, maxBrakeTorque);
         }
 
+        if (DoorBrakeHolding)
+            foreach (var wheel in allWheels)
+                if (wheel != null) wheel.brakeTorque = Mathf.Max(wheel.brakeTorque, maxBrakeTorque);
+
         ApplyAntiRoll();
         UpdateKneelingSuspension();
         ApplyAerodynamics();
@@ -474,7 +528,8 @@ public class BusController : MonoBehaviour
         // WheelCollider takes Nm. Dividing by radius would instead produce force (N).
         float torque = engineData.GetTorque(currentRPM) * transmissionData.GetCurrentRatio()
             * transmissionData.differentialRatio / count;
-        float throttle = currentRPM >= engineData.maxRPM ? 0f : Mathf.Min(Mathf.Clamp01(throttleInput), Mathf.Clamp01(AssistThrottleLimit));
+        float throttle = currentRPM >= engineData.maxRPM ? 0f : Mathf.Min(Mathf.Clamp01(ThrottlePedal), Mathf.Clamp01(AssistThrottleLimit));
+        torque *= ShiftTorqueFactor(shiftDipTimer, shiftTorqueDipSeconds, shiftTorqueDipDepth);
         // Each gear has a rated top speed. Without this the table on the transmission
         // asset was decorative: first gear and reverse could be wound out to the
         // engine's rev limit, which is not how the bus is geared.
@@ -506,6 +561,97 @@ public class BusController : MonoBehaviour
             float direction = transmissionData.currentGear < 0 ? -1f : 1f;
             rb.AddForce(transform.forward * (direction * rb.mass * launchAssistAcceleration * throttle * fade * launchTraction), ForceMode.Force);
         }
+
+        ApplyIdleCreep(driveAllowed, count);
+    }
+
+    /// <summary>
+    /// Torque-converter creep: in Drive or Reverse with both pedals released, an
+    /// automatic bus edges forward at walking pace. This is most of how a bus moves
+    /// in stop-and-go traffic: ease off the brake, roll up a few metres, brake again.
+    /// The brake overpowers it, and it fades out by <see cref="idleCreepSpeedKmh"/>.
+    /// </summary>
+    void ApplyIdleCreep(bool driveAllowed, int driveWheelCount)
+    {
+        if (!driveAllowed || ThrottlePedal > 0.02f || BrakePedal > 0.05f || inputLocked || DoorBrakeHolding) return;
+        float direction = transmissionData.currentGear < 0 ? -1f : 1f;
+        float speedInGearDirection = Vector3.Dot(rb.linearVelocity, transform.forward) * 3.6f * direction;
+        float force = CreepForce(rb.mass, Physics.gravity.magnitude, idleCreepGrade, speedInGearDirection, idleCreepSpeedKmh);
+        if (force <= 0f) return;
+        foreach (var wheel in driveWheels)
+            if (wheel != null) wheel.motorTorque += direction * force * wheel.radius / driveWheelCount;
+    }
+
+    /// <summary>Creep force (N): enough to hold <paramref name="gradeCapacity"/> at rest, fading to zero at the creep speed.</summary>
+    public static float CreepForce(float mass, float gravity, float gradeCapacity, float speedInGearDirectionKmh, float creepSpeedKmh)
+    {
+        float fade = Mathf.Clamp01(1f - speedInGearDirectionKmh / Mathf.Max(0.5f, creepSpeedKmh));
+        return Mathf.Max(0f, mass) * Mathf.Max(0f, gravity) * Mathf.Max(0f, gradeCapacity) * fade;
+    }
+
+    /// <summary>Drive torque left during a gear change: dips at the shift, recovers over its duration.</summary>
+    public static float ShiftTorqueFactor(float remainingSeconds, float durationSeconds, float depth)
+    {
+        if (durationSeconds <= 0f || remainingSeconds <= 0f) return 1f;
+        return 1f - Mathf.Clamp01(depth) * Mathf.Clamp01(remainingSeconds / durationSeconds);
+    }
+
+    /// <summary>Moves a pedal toward the driver's demand at a limited rate.</summary>
+    public static float StepPedal(float current, float demand, float deltaTime, float riseSeconds, float fallSeconds)
+    {
+        demand = Mathf.Clamp01(demand);
+        float seconds = demand > current ? riseSeconds : fallSeconds;
+        if (seconds <= 0f) return demand;
+        return Mathf.MoveTowards(current, demand, deltaTime / seconds);
+    }
+
+    /// <summary>
+    /// Air-brake pressure: a quick first stage up to <paramref name="initialPressure"/>,
+    /// a slower climb to full, and a quick release.
+    /// </summary>
+    public static float StepBrakePressure(float current, float demand, float deltaTime, float initialPressure,
+        float initialSeconds, float fullSeconds, float releaseSeconds)
+    {
+        demand = Mathf.Clamp01(demand);
+        if (demand <= current)
+            return releaseSeconds <= 0f ? demand : Mathf.MoveTowards(current, demand, deltaTime / releaseSeconds);
+
+        float stage = Mathf.Clamp01(initialPressure);
+        float rate = current < stage
+            ? (initialSeconds <= 0f ? float.PositiveInfinity : stage / initialSeconds)
+            : (fullSeconds <= 0f ? float.PositiveInfinity : (1f - stage) / fullSeconds);
+        float next = Mathf.MoveTowards(current, demand, rate * deltaTime);
+        // Do not let one step carry the fast first stage past its own ceiling.
+        if (current < stage && next > stage && fullSeconds > 0f) next = Mathf.Min(next, stage);
+        return next;
+    }
+
+    /// <summary>Engine drag at the wheels (Nm): crank drag above idle, multiplied through the selected gear.</summary>
+    public static float EngineBrakeWheelTorque(float rpm, float idleRpm, float maxRpm, float crankTorqueAtMax,
+        float gearRatio, float differentialRatio)
+    {
+        float revs = Mathf.InverseLerp(idleRpm, maxRpm, rpm);
+        return Mathf.Max(0f, crankTorqueAtMax) * revs * Mathf.Abs(gearRatio) * Mathf.Max(0f, differentialRatio);
+    }
+
+    void UpdatePedals()
+    {
+        if (inputLocked)
+        {
+            ThrottlePedal = BrakePedal = 0f;
+            return;
+        }
+        float dt = Time.fixedDeltaTime;
+        ThrottlePedal = StepPedal(ThrottlePedal, throttleInput, dt, throttleRiseSeconds, throttleFallSeconds);
+        BrakePedal = StepBrakePressure(BrakePedal, brakeInput, dt, brakeInitialPressure,
+            brakeInitialSeconds, brakeFullPressureSeconds, brakeReleaseSeconds);
+    }
+
+    void ManualShift(bool up)
+    {
+        int before = transmissionData.currentGear;
+        if (up) transmissionData.ShiftUp(); else transmissionData.ShiftDown();
+        if (transmissionData.currentGear != before) shiftDipTimer = shiftTorqueDipSeconds;
     }
 
     /// <summary>
@@ -560,7 +706,7 @@ public class BusController : MonoBehaviour
             absBrakePressure = new float[allWheels.Length];
             for (int i = 0; i < absBrakePressure.Length; i++) absBrakePressure[i] = 1f;
         }
-        float baseBrake = maxBrakeTorque * (ServiceBrakeInterlock ? 1f : Mathf.Max(Mathf.Clamp01(brakeInput), Mathf.Clamp01(AssistBrakeFloor))) * brakeEffectiveness / count;
+        float baseBrake = maxBrakeTorque * (ServiceBrakeInterlock ? 1f : Mathf.Max(Mathf.Clamp01(BrakePedal), Mathf.Clamp01(AssistBrakeFloor))) * brakeEffectiveness / count;
         for (int i = 0; i < allWheels.Length; i++)
         {
             WheelCollider wheel = allWheels[i];
@@ -581,14 +727,81 @@ public class BusController : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Bus stop brake: doors open, (nearly) stopped and no throttle. Keeps idle creep
+    /// from rolling the bus away from the kerb while passengers board.
+    /// </summary>
+    public bool DoorBrakeHolding
+    {
+        get
+        {
+            if (!doorBrake || currentSpeedKmh > 3f || throttleInput > 0.05f) return false;
+            PassengerManager passengers = PassengerManager.Instance;
+            return passengers != null && passengers.doorsOpen &&
+                   (passengers.busController == null || passengers.busController == this);
+        }
+    }
+
     bool DriverAssistsActive => SettingsManager.Instance == null || SettingsManager.Instance.Current.drivingAssists;
+
+    /// <summary>
+    /// Section 3.4: automatic retarder engagement on descents. When the bus is
+    /// rolling downhill steeper than the threshold and above the minimum speed,
+    /// the retarder engages without driver input so the bus does not overspeed.
+    /// Only an auto-engaged retarder is auto-released: a retarder the driver
+    /// switched on stays on, including on level road.
+    /// </summary>
+    void UpdateAutoRetarder()
+    {
+        bool onDescent = currentSpeedKmh > autoRetarderMinSpeedKmh && CurrentRoadGrade < autoRetarderEngageGrade;
+        bool descentOver = currentSpeedKmh <= autoRetarderMinSpeedKmh * 0.5f ||
+                           CurrentRoadGrade > autoRetarderEngageGrade + 0.02f;
+
+        if (descentOver) retarderAutoSuppressed = false;
+
+        if (!retarderActive && onDescent && !retarderAutoSuppressed)
+        {
+            retarderActive = true;
+            retarderAutoEngaged = true;
+            // Downhill speed control: hold the speed the descent started at rather
+            // than dragging the bus down to a crawl at full retarder torque.
+            retarderHoldKmh = currentSpeedKmh;
+        }
+        else if (retarderActive && retarderAutoEngaged && descentOver)
+        {
+            retarderActive = false;
+            retarderAutoEngaged = false;
+        }
+    }
+
+    /// <summary>
+    /// Wheel torque of a hydrodynamic retarder: full <paramref name="strength"/>
+    /// from <paramref name="fullEffectKmh"/> up, fading linearly to zero at a
+    /// standstill. Pure, so the curve can be tested.
+    /// </summary>
+    public static float RetarderWheelTorque(float strength, float speedKmh, float fullEffectKmh)
+        => Mathf.Max(0f, strength) * Mathf.Clamp01(Mathf.Abs(speedKmh) / Mathf.Max(1f, fullEffectKmh));
+
+    /// <summary>
+    /// Share of retarder torque the automatic downhill control applies: none
+    /// 2 km/h below the held speed, all of it 4 km/h above, so the bus settles
+    /// just above the speed it started the descent at.
+    /// </summary>
+    public static float AutoRetarderShare(float speedKmh, float holdKmh)
+        => Mathf.Clamp01((speedKmh - holdKmh + 2f) / 6f);
 
     void ApplyRetarder()
     {
         int count = CountWheels(driveWheels);
-        if (count == 0 || throttleInput > 0f) return;
-        float resistance = currentRPM * 0.5f;
-        if (retarderActive) resistance += retarderStrength * currentSpeedKmh / 80f;
+        if (count == 0 || ThrottlePedal > 0.02f) return;
+        // Engine braking only above idle, so it never fights idle creep at rest.
+        float resistance = EngineBrakeWheelTorque(currentRPM, engineData.idleRPM, engineData.maxRPM,
+            engineBrakeCrankTorque, transmissionData.GetCurrentRatio(), transmissionData.differentialRatio);
+        if (retarderActive)
+        {
+            float share = retarderAutoEngaged ? AutoRetarderShare(currentSpeedKmh, retarderHoldKmh) : 1f;
+            resistance += share * RetarderWheelTorque(retarderStrength, currentSpeedKmh, retarderFullEffectKmh);
+        }
         // Passive brakes oppose wheel rotation in both forward and reverse and cannot propel the bus.
         foreach (var wheel in driveWheels)
             if (wheel != null) wheel.brakeTorque += resistance / count;
@@ -627,13 +840,13 @@ public class BusController : MonoBehaviour
 
     void UpdateBrakeFade()
     {
-        float rate = brakeInput > 0.5f && currentSpeedKmh > 1f
-            ? maxBrakeHeat / 60f * Mathf.Clamp01(brakeInput) : -maxBrakeHeat / 60f;
+        float rate = BrakePedal > 0.5f && currentSpeedKmh > 1f
+            ? maxBrakeHeat / 60f * Mathf.Clamp01(BrakePedal) : -maxBrakeHeat / 60f;
 
         // Section 3.4: brake fade on descents. Holding the service brake on a
         // downhill builds heat faster, so a long descent can fade the brakes
         // unless the driver uses the retarder instead.
-        if (brakeInput > 0.5f && CurrentRoadGrade < descentBrakeFadeGrade)
+        if (BrakePedal > 0.5f && CurrentRoadGrade < descentBrakeFadeGrade)
             rate *= descentBrakeFadeMultiplier;
 
         brakeHeat = Mathf.Clamp(brakeHeat + rate * Time.fixedDeltaTime, 0f, Mathf.Max(1f, maxBrakeHeat));
@@ -662,12 +875,23 @@ public class BusController : MonoBehaviour
     void ApplySteering()
     {
         float limit = SafeSteeringLimit(maxSteerAngle, wheelbase, currentSpeedKmh);
-        currentSteerAngle = Mathf.Lerp(currentSteerAngle, limit * Mathf.Clamp(steerInput, -1f, 1f),
+        float smoothed = Mathf.Lerp(currentSteerAngle, limit * Mathf.Clamp(steerInput, -1f, 1f),
             1f - Mathf.Pow(1f - Mathf.Clamp01(steerSpeed), Time.fixedDeltaTime / 0.02f));
+        // The steering box sets a top rate on top of the smoothing.
+        currentSteerAngle = Mathf.MoveTowards(currentSteerAngle, smoothed, maxSteerRateDegPerSec * Time.fixedDeltaTime);
         Vector2 angles = AckermannAngles(currentSteerAngle, wheelbase, trackWidth);
         if (steerWheels == null) return;
+        // AckermannAngles returns (left, right). Pick each wheel's side from where it
+        // actually sits, so an inspector array in a different order still steers the
+        // inner wheel further. Wheels on the centreline fall back to array order.
         for (int i = 0; i < steerWheels.Length; i++)
-            if (steerWheels[i] != null) steerWheels[i].steerAngle = i % 2 == 0 ? angles.x : angles.y;
+        {
+            WheelCollider wheel = steerWheels[i];
+            if (wheel == null) continue;
+            float lateral = transform.InverseTransformPoint(wheel.transform.position).x;
+            bool left = Mathf.Abs(lateral) > 0.05f ? lateral < 0f : i % 2 == 0;
+            wheel.steerAngle = left ? angles.x : angles.y;
+        }
     }
 
     public static float SafeSteeringLimit(float parkingAngle, float axleDistance, float speedKmh)
@@ -746,6 +970,10 @@ public class BusController : MonoBehaviour
     public void ToggleRetarder()
     {
         retarderActive = !retarderActive;
+        // Either way the driver now owns the retarder. Switching it off mid-descent
+        // holds the auto logic back until that descent is over.
+        retarderAutoSuppressed = !retarderActive && retarderAutoEngaged;
+        retarderAutoEngaged = false;
     }
 
     public void HonkHorn()

@@ -1,0 +1,181 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 657b458e9d1467650950fbe1f3913a81, type: 3}
+  m_Name: StreetFurnitureCatalog
+  m_EditorClassIdentifier: GameScripts::StreetFurnitureCatalog
+  entries:
+  - item: 0
+    prefab: {fileID: 5770300466487916178, guid: 1a5543228645088289e3a01b19d5094e, type: 3}
+    lampHeads:
+    - {x: 1.9177389, y: 7.75977, z: -0.052381713}
+    height: 8
+    triangles: 4069
+  - item: 1
+    prefab: {fileID: 7699895456845458967, guid: ae4fa08fdfb1b94788eed82537885b40, type: 3}
+    lampHeads:
+    - {x: 2.0986633, y: 8.72953, z: 0.059829317}
+    - {x: -2.0986085, y: 8.72953, z: -0.059847973}
+    height: 9
+    triangles: 6806
+  - item: 2
+    prefab: {fileID: 2026456696767772807, guid: e01aef6dd2f6ce84d95594ab8383e6ce, type: 3}
+    lampHeads:
+    - {x: 2.8487554, y: 10.722501, z: 0.009834846}
+    height: 11
+    triangles: 2184
+  - item: 3
+    prefab: {fileID: 1879239026355159783, guid: 9969dd0ec032d14f7aca0055872927c6, type: 3}
+    lampHeads:
+    - {x: 3.4752223, y: 11.50446, z: 0.13608688}
+    - {x: -3.4676723, y: 11.503856, z: -0.29744956}
+    height: 12
+    triangles: 4202
+  - item: 4
+    prefab: {fileID: 6572971641968146028, guid: e152cd995a117ed718a3e8225f5b915c, type: 3}
+    lampHeads:
+    - {x: 3.0569515, y: 7.7907825, z: -0.12632619}
+    - {x: -3.0569522, y: 7.7907825, z: 0.12632719}
+    height: 9.2
+    triangles: 382
+  - item: 5
+    prefab: {fileID: 3085551454288164552, guid: d7636dc9f5e7fff21a343a89c3ff3f71, type: 3}
+    lampHeads: []
+    height: 2.6999998
+    triangles: 1524
+  - item: 8
+    prefab: {fileID: 8561774777646130443, guid: 48b5caae6b296308796c87785d338237, type: 3}
+    lampHeads: []
+    height: 2.7000003
+    triangles: 1640
+  - item: 11
+    prefab: {fileID: 6150800400754032857, guid: ac77a5e3985fc8e6a984ace3e9267053, type: 3}
+    lampHeads: []
+    height: 2.7000003
+    triangles: 1640
+  - item: 25
+    prefab: {fileID: 5532019026636492387, guid: 9f7d692e69e298397b4fe56ccac39f7b, type: 3}
+    lampHeads: []
+    height: 2.7
+    triangles: 1640
+  - item: 23
+    prefab: {fileID: 3146550052527777545, guid: 0c4e9236ffd10e48e96db03a38d4da96, type: 3}
+    lampHeads: []
+    height: 2.7000003
+    triangles: 1640
+  - item: 24
+    prefab: {fileID: 8829582268519490590, guid: 27f979b6d6e621d859513e8f0bbef0c3, type: 3}
+    lampHeads: []
+    height: 2.7
+    triangles: 1640
+  - item: 22
+    prefab: {fileID: 201712489686600513, guid: b8e55b3ac8d9fdd3da897a25118f3f44, type: 3}
+    lampHeads: []
+    height: 2.7
+    triangles: 1640
+  - item: 13
+    prefab: {fileID: 4393082555764713854, guid: 97660480bed964610b444b64e5d76627, type: 3}
+    lampHeads: []
+    height: 2.7
+    triangles: 1508
+  - item: 18
+    prefab: {fileID: 7996570206649141331, guid: f8d06a19a31b1ecbba1e2ef9823b710b, type: 3}
+    lampHeads: []
+    height: 2.7
+    triangles: 1508
+  - item: 17
+    prefab: {fileID: 3069176656079112541, guid: e98d8915b163494a4af463741a79e019, type: 3}
+    lampHeads: []
+    height: 2.7
+    triangles: 1508
+  - item: 26
+    prefab: {fileID: 6297624987232011681, guid: 2252234d3e3a417e985ad5f13e142b85, type: 3}
+    lampHeads: []
+    height: 2.7
+    triangles: 1536
+  - item: 12
+    prefab: {fileID: 5338043728525416892, guid: 95abe674395a5b036a1827a299973dd5, type: 3}
+    lampHeads: []
+    height: 2.7
+    triangles: 1536
+  - item: 19
+    prefab: {fileID: 734929669142478170, guid: b76f97dab918c2847b75e768d05602e9, type: 3}
+    lampHeads: []
+    height: 2.7
+    triangles: 1536
+  - item: 27
+    prefab: {fileID: 4858581976422256565, guid: f078e79e7571c815d80b556fa7715b0d, type: 3}
+    lampHeads: []
+    height: 2.7
+    triangles: 1536
+  - item: 14
+    prefab: {fileID: 6888703295130036719, guid: 5d0a4d7dcc9eaf3c396589c4086ecd65, type: 3}
+    lampHeads: []
+    height: 2.7
+    triangles: 1536
+  - item: 15
+    prefab: {fileID: 2594826113976900072, guid: 3f2ceeff19b72c1e383dcadfc36f22da, type: 3}
+    lampHeads: []
+    height: 2.7
+    triangles: 1536
+  - item: 6
+    prefab: {fileID: 5805817769295272278, guid: 594ae3222922a9b99a9a0ec970540ae9, type: 3}
+    lampHeads: []
+    height: 2.6999998
+    triangles: 1536
+  - item: 7
+    prefab: {fileID: 6167877669259507996, guid: abe91bfec339d7f25996aea14eff3f14, type: 3}
+    lampHeads: []
+    height: 2.7
+    triangles: 1640
+  - item: 28
+    prefab: {fileID: 1290606551852512723, guid: 1c2d2768e2b4a7dd7afea4d9be777d1b, type: 3}
+    lampHeads: []
+    height: 0.7200001
+    triangles: 318
+  - item: 29
+    prefab: {fileID: 3261855786219395407, guid: 0e58d90210032043199a1e8f59ce2078, type: 3}
+    lampHeads: []
+    height: 0.82000005
+    triangles: 52
+  - item: 30
+    prefab: {fileID: 5101346362721455430, guid: c1c141dfb7dcbfb6a8b24fbd08b9a0f5, type: 3}
+    lampHeads: []
+    height: 0.95
+    triangles: 136
+  - item: 9
+    prefab: {fileID: 6826678472464150929, guid: 449d9fa72e4deed479345b4969b58894, type: 3}
+    lampHeads: []
+    height: 2.8
+    triangles: 116
+  - item: 10
+    prefab: {fileID: 4317050541524790649, guid: 73e6da57e48022b8e88cf9b2b280fb2f, type: 3}
+    lampHeads: []
+    height: 2.8
+    triangles: 84
+  - item: 16
+    prefab: {fileID: 654710765643673035, guid: 18dc76cde0e79d2718e10e6629ab704a, type: 3}
+    lampHeads: []
+    height: 2.8
+    triangles: 116
+  - item: 20
+    prefab: {fileID: 297338783675476081, guid: af4042701165ceb70b227f8ec1ed2488, type: 3}
+    lampHeads: []
+    height: 2.8
+    triangles: 116
+  - item: 21
+    prefab: {fileID: 4046906826645623876, guid: 5f2f995d49f69f06980e9e93bb4dfa46, type: 3}
+    lampHeads: []
+    height: 2.8
+    triangles: 84
+  guardrailMaterial: {fileID: 2100000, guid: c0eb86897e331f18289f573cfc1bec1f, type: 2}
+  lampGlassMaterial: {fileID: 2100000, guid: ca8ca694a9091c66ba473a54f2879f90, type: 2}
+  lightPoolMaterial: {fileID: 2100000, guid: 991c36b1ec854c086bcfa52b7a224031, type: 2}

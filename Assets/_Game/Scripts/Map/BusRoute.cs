@@ -6,6 +6,8 @@ public class BusRoute : ScriptableObject
     [Header("Route Info")]
     public string routeNumber = "NBO-1";
     public string routeName = "NBO CBD - Westlands";
+    [Tooltip("Shown on the destination sign. Empty: taken from the route name, then the last stop.")]
+    public string destinationName = "";
     public float baseFare = 50f; // KES
     public long osmRelationId;
     public bool isRoadPathValidated;
@@ -29,6 +31,20 @@ public class BusRoute : ScriptableObject
     public float distanceKm;
     public float estimatedTimeMinutes;
     [Range(1, 5)] public int difficulty = 3;
+
+    /// <summary>Destination for signage: the explicit name, else the last stop's name.</summary>
+    public string Destination
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(destinationName)) return destinationName.Trim();
+            if (busStops != null && busStops.Length > 0 && busStops[busStops.Length - 1] != null)
+                return busStops[busStops.Length - 1].stopName ?? "";
+            if (stops != null && stops.Length > 0 && stops[stops.Length - 1] != null)
+                return stops[stops.Length - 1].stopName ?? "";
+            return "";
+        }
+    }
 
     public int GetStopCount()
     {

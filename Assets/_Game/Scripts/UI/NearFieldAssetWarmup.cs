@@ -108,6 +108,7 @@ public class NearFieldAssetWarmup : MonoBehaviour
         // These are procedural and synchronous by nature. Doing them here, while
         // the card is up, moves the cost off the first stop the player reaches.
         UrbanMaterials.Warmup();
+        RoadSurfaceLibrary.Prewarm();
         BusStopPosterBuilder.Prewarm();
         StreetTextureLibrary.Prewarm();
         materialsWarmed = true;

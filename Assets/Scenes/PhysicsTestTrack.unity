@@ -1351,7 +1351,7 @@ MonoBehaviour:
   highSpeedSteerAngle: 8
   highSpeedThreshold: 80
   steerSmoothFactor: 0.12
-  maxBrakeTorque: 12000
+  maxBrakeTorque: 36000
   brakeFadeFactor: 0.005
   brakeFadeThreshold: 30
   antiRollStiffness: 40000

@@ -42,6 +42,8 @@ public class RoadSurfaceDetector : MonoBehaviour
 
     public float[] perWheelSurfaceMultiplier;
     public RoadType[] perWheelRoadTypes;
+    /// <summary>Per-wheel roughness from OSM smoothness; negative when the road has none.</summary>
+    public float[] perWheelRoughnessOverride;
 
     void Start()
     {
@@ -67,6 +69,8 @@ public class RoadSurfaceDetector : MonoBehaviour
             perWheelSurfaceMultiplier = new float[wheels.Length];
         if (perWheelRoadTypes == null || perWheelRoadTypes.Length != wheels.Length)
             perWheelRoadTypes = new RoadType[wheels.Length];
+        if (perWheelRoughnessOverride == null || perWheelRoughnessOverride.Length != wheels.Length)
+            perWheelRoughnessOverride = new float[wheels.Length];
 
         for (int i = 0; i < wheels.Length; i++)
         {
@@ -75,29 +79,37 @@ public class RoadSurfaceDetector : MonoBehaviour
             {
                 perWheelSurfaceMultiplier[i] = asphaltMultiplier;
                 perWheelRoadTypes[i] = RoadType.Asphalt;
+                perWheelRoughnessOverride[i] = -1f;
                 continue;
             }
 
             float mult = asphaltMultiplier;
             RoadType type = RoadType.Asphalt;
+            float roughness = -1f;
 
             Vector3 origin = wc.transform.position + Vector3.up * 0.1f;
             float rayLen = wc.suspensionDistance + wc.radius + extraRayLength;
             if (Physics.Raycast(origin, Vector3.down, out RaycastHit hit, rayLen, surfaceLayers, QueryTriggerInteraction.Ignore))
             {
-                type = ResolveRoadType(hit.collider.transform);
+                type = ResolveRoadType(hit.collider.transform, out roughness);
                 mult = MultiplierFromType(type);
             }
 
             perWheelSurfaceMultiplier[i] = mult;
             perWheelRoadTypes[i] = type;
+            perWheelRoughnessOverride[i] = roughness;
         }
     }
 
-    RoadType ResolveRoadType(Transform hitTransform)
+    RoadType ResolveRoadType(Transform hitTransform, out float roughnessOverride)
     {
+        roughnessOverride = -1f;
         var metadata = hitTransform.GetComponentInParent<RoadSurfaceType>();
-        if (metadata != null) return metadata.roadType;
+        if (metadata != null)
+        {
+            roughnessOverride = metadata.roughnessOverride;
+            return metadata.roadType;
+        }
         Transform current = hitTransform;
         while (current != null)
         {

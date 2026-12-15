@@ -32,6 +32,7 @@ public sealed class TileStreamManager : MonoBehaviour
 
     [Header("Scene References")]
     public GpsTracker gpsTracker;
+    [Tooltip("Optional scene spinner; TileStreamingIndicator drives it (and builds one if empty).")]
     public Image loadingSpinner;
 
     sealed class TileEntry
@@ -97,13 +98,16 @@ public sealed class TileStreamManager : MonoBehaviour
         if (gpsTracker == null) gpsTracker = FindAnyObjectByType<GpsTracker>();
         if (mapTileLoader == null) mapTileLoader = FindAnyObjectByType<MapTileLoader>();
         ResolveBusTransform();
+        // Section 3.4 loading indicator. Covers tile downloads as well as LOD
+        // builds, and builds its own spinner when the scene has not assigned one.
+        if (!TryGetComponent(out TileStreamingIndicator indicator))
+            indicator = gameObject.AddComponent<TileStreamingIndicator>();
+        if (indicator.spinner == null) indicator.spinner = loadingSpinner;
     }
 
     void Update()
     {
         ApplyCompletedBuilds();
-        if (loadingSpinner != null)
-            loadingSpinner.enabled = activeJobs > 0;
         if (Time.unscaledTime < nextAuditTime) return;
         nextAuditTime = Time.unscaledTime + Mathf.Max(.1f, auditInterval);
         ResolveBusTransform();

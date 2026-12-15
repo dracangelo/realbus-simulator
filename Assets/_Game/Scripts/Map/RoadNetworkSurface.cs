@@ -60,8 +60,7 @@ public class RoadNetworkSurface : MonoBehaviour
             road.GetComponent<MeshRenderer>().sharedMaterial = material;
             road.GetComponent<MeshCollider>().sharedMesh = mesh;
             road.GetComponent<MeshCollider>().sharedMaterial = friction;
-            way.tags.TryGetValue("surface", out string surface);
-            road.GetComponent<RoadSurfaceType>().roadType = RoadSurfaceType.FromOsm(surface);
+            road.GetComponent<RoadSurfaceType>().ApplyOsmTags(way.tags);
             RoadCount++;
             if (++processed % Mathf.Max(1, waysPerFrame) == 0) yield return null;
         }

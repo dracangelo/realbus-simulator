@@ -38,8 +38,8 @@ MonoBehaviour:
   steerSpeed: 0.1
   centerOfMassY: 1.3386618
   antiRollForce: 8000
-  maxBrakeTorque: 12000
-  retarderStrength: 3000
+  maxBrakeTorque: 36000
+  retarderStrength: 10500
   dragCoefficient: 0.65
   frontalArea: 8.5
   airDensity: 1.225

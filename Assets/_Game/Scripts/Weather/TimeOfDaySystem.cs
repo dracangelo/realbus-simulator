@@ -374,7 +374,7 @@ public class TimeOfDaySystem : MonoBehaviour
             if (lightRef == null || lightRef == directionalSun)
                 continue;
 
-            // StreetLightManager owns generated road lamps and limits active lights
+            // StreetFurnitureStreamer owns generated road lamps and limits active lights
             // to the camera radius. Do not capture their LampHead children here.
             bool generatedStreetLight = false;
             for (Transform ancestor = lightRef.transform; ancestor != null; ancestor = ancestor.parent)

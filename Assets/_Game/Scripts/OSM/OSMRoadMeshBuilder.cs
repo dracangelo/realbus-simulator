@@ -263,7 +263,9 @@ public class OSMRoadMeshBuilder : MonoBehaviour
             Destroy(roadsParent);
         }
 
-        StreetLightManager.Instance?.BeginRoadSet();
+        // Lamps, signs and roadside props are planned per way as the roads build
+        // and streamed in around the camera; a new road set starts a new plan.
+        StreetFurnitureStreamer.Ensure().BeginRoadSet(data, SurfaceIndex);
 
         roadsParent = new GameObject("OSM_Roads");
         roadsParent.transform.position = Vector3.zero;
@@ -396,15 +398,19 @@ public class OSMRoadMeshBuilder : MonoBehaviour
         mc.sharedMesh = mesh;
         if (colliderMaterial != null)
             mc.sharedMaterial = colliderMaterial;
+        // Tyre grip, rolling resistance and ride roughness come from the OSM
+        // surface/smoothness tags (RoadSurfaceDetector reads this per wheel).
+        roadObj.AddComponent<RoadSurfaceType>().ApplyOsmTags(way.tags);
 
         // The generated surface is always retained as a reliable base. Imported
         // road packs are decorative overlays and must never make roads vanish.
         var mf = roadObj.AddComponent<MeshFilter>();
         var mr = roadObj.AddComponent<MeshRenderer>();
         mf.mesh = mesh;
-        // One shared asphalt material for every ribbon: the shader tiles in world
-        // space, so a per-renderer material bought nothing and broke batching.
-        mr.sharedMaterial = ResolveRoadMaterial();
+        // One shared material per surface look (fresh, worn, old, cracked,
+        // concrete, murram), chosen from the way's class and OSM surface tags.
+        // An authored roadMaterial still overrides every look.
+        mr.sharedMaterial = roadMaterial != null ? roadMaterial : RoadSurfaceLibrary.MaterialFor(way);
         if (!loggedRoadMaterial && mr.sharedMaterial != null)
         {
             loggedRoadMaterial = true;
@@ -449,8 +455,14 @@ public class OSMRoadMeshBuilder : MonoBehaviour
         if (autoGenerateMedianBarriers && way.ShouldGenerateMedianBarrier())
             BuildMedianBarrier(roadObj.transform, points, way.GetRoadWidth(), way.GetOneWayDirectionSign(), way.id);
 
-        // Section 3.4: street lights along the road, on at night.
-        StreetLightManager.Instance?.PlaceLightsAlongRoad(points, way, width, roadObj.transform);
+        // Steel guardrail along motorways, slip roads and bridges.
+        var furniture = StreetFurnitureStreamer.Instance;
+        if (furniture != null && furniture.Catalog != null)
+            GuardrailBuilder.Build(roadObj.transform, points, way, width, SurfaceIndex, furniture.Catalog.guardrailMaterial);
+
+        // Section 3.4: street lights and road signs. Planned from the source nodes,
+        // which carry the junction topology, and streamed in near the camera.
+        furniture?.PlanWay(way, sourcePoints, sourceNodeIds, width);
 
         return true;
     }
@@ -554,6 +566,10 @@ public class OSMRoadMeshBuilder : MonoBehaviour
         var uvs   = new List<Vector2>(points.Count * lateralCols);
         var uv2s  = new List<Vector2>(points.Count * lateralCols);
         var uv3s  = new List<Vector2>(points.Count * lateralCols);
+        // Tangents point along the road and the binormal to its right, matching the
+        // asphalt shader's road-space UV (U along, V across). Without them the
+        // surface normal map had no frame and lit at an arbitrary angle.
+        var tangents = new List<Vector4>(points.Count * lateralCols);
 
         float halfWidth  = width * 0.5f;
         float alongDistance = 0f;
@@ -564,6 +580,11 @@ public class OSMRoadMeshBuilder : MonoBehaviour
 
             if (i > 0)
                 alongDistance += Vector3.Distance(points[i], points[i - 1]);
+
+            Vector3 along = points[Mathf.Min(i + 1, points.Count - 1)] - points[Mathf.Max(i - 1, 0)];
+            if (along.sqrMagnitude < 1e-6f) along = Vector3.Cross(offset, Vector3.up);
+            along.Normalize();
+            var tangent = new Vector4(along.x, along.y, along.z, 1f);
 
             for (int col = 0; col < lateralCols; col++)
             {
@@ -587,6 +608,7 @@ public class OSMRoadMeshBuilder : MonoBehaviour
                 // dirt and markings that must not stretch with the way length.
                 uv2s.Add(new Vector2(tNorm * laneCount, alongDistance));
                 uv3s.Add(new Vector2(laneCount, width));
+                tangents.Add(tangent);
             }
 
             if (i > 0)
@@ -615,6 +637,7 @@ public class OSMRoadMeshBuilder : MonoBehaviour
         mesh.SetUVs(0, uvs);
         mesh.SetUVs(1, uv2s);
         mesh.SetUVs(2, uv3s);
+        mesh.SetTangents(tangents);
         mesh.RecalculateNormals();
         mesh.RecalculateBounds();
         return mesh;
@@ -1284,6 +1307,8 @@ public class OSMRoadMeshBuilder : MonoBehaviour
         // far terrain stays visual-only (Tier 2 / Tier 3 tile LOD).
         var shoulderCollider = shoulder.AddComponent<MeshCollider>();
         shoulderCollider.sharedMesh = combined;
+        // The verge is gravel/dirt: dropping wheels onto it costs grip and drags.
+        shoulder.AddComponent<RoadSurfaceType>().roadType = RoadSurfaceDetector.RoadType.Dirt;
         var shoulderMaterial = ResolveRoadPhysicsMaterial();
         if (shoulderMaterial != null) shoulderCollider.sharedMaterial = shoulderMaterial;
     }

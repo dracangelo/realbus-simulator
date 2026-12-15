@@ -39,6 +39,10 @@ public class OSMRouteImporterEditorTool : EditorWindow
     float  minKm         = 3f;
     float  maxKm         = 25f;
     int    maxRoutesToSave = 20;
+    float  maxSnapMeters   = 60f;
+    float  duplicateStopMeters = 25f;
+    enum DrivingSideSetting { Auto, Left, Right }
+    DrivingSideSetting drivingSide = DrivingSideSetting.Auto;
     string localRoadsPath  = "";
     string localStopsPath  = "";
 
@@ -71,6 +75,11 @@ public class OSMRouteImporterEditorTool : EditorWindow
         minKm           = EditorGUILayout.FloatField("Min distance (km)", minKm);
         maxKm           = EditorGUILayout.FloatField("Max distance (km)", maxKm);
         maxRoutesToSave = EditorGUILayout.IntSlider("Max routes to save", maxRoutesToSave, 10, 20);
+        maxSnapMeters   = EditorGUILayout.Slider("Max stop→road snap (m)", maxSnapMeters, 10f, 200f);
+        duplicateStopMeters = EditorGUILayout.Slider("Merge duplicate stops within (m)", duplicateStopMeters, 0f, 60f);
+        drivingSide     = (DrivingSideSetting)EditorGUILayout.EnumPopup(
+            new GUIContent("Driving side", "Which side of a two-way road a stop is on tells the bus's direction there. Auto reads the matching city's country (default left, as in Kenya)."),
+            drivingSide);
 
         GUILayout.Space(8);
         if (GUILayout.Button("1) Download roads + stops"))
@@ -297,17 +306,16 @@ public class OSMRouteImporterEditorTool : EditorWindow
         if (graph == null || graph.nodes.Count == 0) { status = "No road graph — run step 1 first.";  return; }
         if (importedStops == null || importedStops.Count == 0) { status = "No stops — run step 1 first."; return; }
 
-        status = "Snapping stops to nearest road segment…";
+        bool drivesOnLeft = ResolveDrivesOnLeft();
+        status = "Snapping stops to the road network…";
         var snapped = new List<SnappedStop>(importedStops.Count);
-
-        for (int i = 0; i < importedStops.Count; i++)
+        int tooFar = 0;
+        foreach (var s in importedStops)
         {
-            var s = importedStops[i];
             Vector3 w = converter.GeoToWorldPosition(s.latitude, s.longitude);
-            if (!graph.TryProjectToNearestSegment(w, out Vector3 proj, out int a, out int b, out float _))
-                continue;
-
-            var gps = converter.WorldToGeoPosition(proj);
+            if (!RouteCorridorPlanner.TrySnap(graph, w, maxSnapMeters, drivesOnLeft, out var snap)) { tooFar++; continue; }
+            Vector3 travel = RouteCorridorPlanner.TravelDirection(graph, snap);
+            var gps = converter.WorldToGeoPosition(snap.point);
             snapped.Add(new SnappedStop
             {
                 stop = new BusStop
@@ -316,31 +324,68 @@ public class OSMRouteImporterEditorTool : EditorWindow
                     stopName       = s.stopName,
                     latitude       = gps.lat,
                     longitude      = gps.lon,
-                    headingDegrees = s.headingDegrees
+                    // Heading for kerb alignment: the direction of travel where it is known.
+                    headingDegrees = travel.sqrMagnitude > 0f ? BearingDegrees(travel) : s.headingDegrees
                 },
-                snappedWorld = proj,
-                nearestNode  = ChooseNearestEndpoint(proj,
-                                   graph.nodes[a].world,
-                                   graph.nodes[b].world, a, b)
+                snap         = snap,
+                snappedWorld = snap.point,
+                travel       = travel
             });
         }
 
-        status = $"Snapped {snapped.Count}/{importedStops.Count} stops. Clustering…";
-        var clusters = ClusterByRadius(snapped, clusterRadiusMeters);
-
+        var points = snapped.Select(x => x.snappedWorld).ToList();
+        var travelDirs = snapped.Select(x => x.travel).ToList();
+        var clusters = RouteCorridorPlanner.ClusterByRadius(points, clusterRadiusMeters);
+        var along = new List<int>();
+        var against = new List<int>();
         int idx = 0;
         foreach (var cluster in clusters)
         {
             if (cluster.Count < minStops) continue;
-            drafts.Add(new RouteDraft
-            {
-                name  = $"Draft_{idx++}",
-                stops = OrderStopsByGreedyPath(cluster)
-            });
+            // Stops serving one direction of the corridor form the route; the other
+            // direction's stops form its return, so the two never interleave across the road.
+            Vector3 axis = RouteCorridorPlanner.PrincipalAxis(points, cluster);
+            RouteCorridorPlanner.SplitByTravelDirection(travelDirs, cluster, axis, along, against);
+            var outbound = RouteCorridorPlanner.Deduplicate(points, travelDirs, along, duplicateStopMeters);
+            var inbound = RouteCorridorPlanner.Deduplicate(points, travelDirs, against, duplicateStopMeters);
+            if (inbound.Count > outbound.Count) { (outbound, inbound) = (inbound, outbound); axis = -axis; }
+            if (outbound.Count < minStops) continue;
+
+            var ordered = RouteCorridorPlanner.OrderCorridor(points, travelDirs, outbound, axis);
+            var returnPool = inbound.Select(i => snapped[i]).ToList();
+            // A dense corridor becomes several routes instead of one the filter would discard.
+            foreach (var chunk in RouteCorridorPlanner.ChunkCorridor(ordered, maxStops))
+                drafts.Add(new RouteDraft
+                {
+                    name       = $"Draft_{idx++}",
+                    stops      = chunk.Select(i => snapped[i]).ToList(),
+                    axis       = axis,
+                    returnPool = returnPool
+                });
         }
 
-        status = $"Created {drafts.Count} draft corridors from {clusters.Count} clusters. Run step 3.";
+        int directed = snapped.Count(x => x.travel.sqrMagnitude > 0f);
+        status = $"Snapped {snapped.Count}/{importedStops.Count} stops ({tooFar} more than {maxSnapMeters:0} m from a road; " +
+                 $"{directed} with a known direction, {(drivesOnLeft ? "left" : "right")}-hand traffic). " +
+                 $"Created {drafts.Count} draft routes from {clusters.Count} clusters. Run step 3.";
     }
+
+    bool ResolveDrivesOnLeft()
+    {
+        if (drivingSide == DrivingSideSetting.Left) return true;
+        if (drivingSide == DrivingSideSetting.Right) return false;
+        if (TryFindMatchingCity(out var city))
+            foreach (string guid in AssetDatabase.FindAssets("t:CountryDefinition"))
+            {
+                var country = AssetDatabase.LoadAssetAtPath<CountryDefinition>(AssetDatabase.GUIDToAssetPath(guid));
+                if (country != null && country.cities != null && System.Array.IndexOf(country.cities, city) >= 0)
+                    return country.DrivesOnLeft;
+            }
+        return true; // same default as runtime traffic (AIRoadGraph)
+    }
+
+    static float BearingDegrees(Vector3 direction)
+        => (Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg + 360f) % 360f;
 
     // ── step 3 — pathfind + filter ────────────────────────────────────────────
     void GeneratePathsAndFilter()
@@ -376,7 +421,7 @@ public class OSMRouteImporterEditorTool : EditorWindow
             else if (d.distanceKm > maxKm)
                 d.debugStatus = $"rejected: too long ({d.distanceKm:0.0}km)";
             else
-                d.debugStatus = "usable";
+                d.debugStatus = d.uTurns > 0 ? $"usable, {d.uTurns} U-turn(s): check stop order" : "usable";
 
             evaluatedDrafts.Add(d);
         }
@@ -417,7 +462,7 @@ public class OSMRouteImporterEditorTool : EditorWindow
         {
             saved += SaveOne(folder, d, isReturn: false);
 
-            var ret = d.MakeReturnVariant();
+            var ret = MakeReturnVariant(d);
             BuildPath(ret);
 
             if (ret.stops.Count  >= minStops && ret.stops.Count  <= maxStops &&
@@ -435,72 +480,54 @@ public class OSMRouteImporterEditorTool : EditorWindow
     }
 
     // ── shared pathfinding helper ─────────────────────────────────────────────
-    // Fills d.pathWorld, d.distanceKm, d.estimatedTimeMinutes, d.difficulty.
+    // Fills d.pathWorld, d.distanceKm, d.difficulty, d.estimatedTimeMinutes.
     void BuildPath(RouteDraft d)
     {
         d.pathWorld.Clear();
+        d.uTurns = 0;
         if (d.stops.Count < 2) return;
 
-        var nodeIndices = d.stops.Select(s => s.nearestNode).ToList();
-        var pathNodes   = new List<int>();
-
-        for (int i = 0; i < nodeIndices.Count - 1; i++)
+        if (!RouteCorridorPlanner.TryBuildPath(graph, Snaps(d.stops), out var path))
         {
-            var sub = graph.FindPathAStar(nodeIndices[i], nodeIndices[i + 1]);
-            if (sub == null || sub.Count == 0)
-            {
-                d.debugStatus = $"rejected: no path between stops {i + 1} and {i + 2}";
-                pathNodes.Clear();
-                break;
-            }
-            // De-duplicate shared node at segment boundary.
-            if (pathNodes.Count > 0 && pathNodes[pathNodes.Count - 1] == sub[0])
-                sub.RemoveAt(0);
-            pathNodes.AddRange(sub);
+            d.debugStatus = $"rejected: no path between stops {path.failedLeg + 1} and {path.failedLeg + 2}";
+            return;
         }
 
-        for (int i = 0; i < pathNodes.Count; i++)
-            d.pathWorld.Add(graph.nodes[pathNodes[i]].world + Vector3.up * 0.1f);
+        // The path runs through every stop, along directed roads.
+        foreach (var point in path.points)
+            d.pathWorld.Add(point + Vector3.up * 0.1f);
 
-        d.distanceKm          = ComputeDistanceKm(d.pathWorld);
+        d.distanceKm  = path.lengthMeters / 1000f;
+        d.uTurns      = path.uTurns;
+        d.hilliness   = ComputeHilliness(d, graph);
+        d.difficulty  = RouteCorridorPlanner.ClassifyDifficulty(d.distanceKm, d.stops.Count,
+            RouteCorridorPlanner.HighSpeedFraction(graph, path.nodes), d.hilliness);
+        // Time depends on difficulty, so it is estimated last.
         d.estimatedTimeMinutes = EstimateTimeMinutes(d);
-        d.hilliness           = ComputeHilliness(d, graph);
-        d.difficulty           = ClassifyDifficulty(d);
     }
 
+    /// <summary>Splits a draft wherever a leg cannot be routed, keeping each connected run.</summary>
     List<RouteDraft> SplitDraftOnDisconnectedPairs(RouteDraft source)
     {
         var result = new List<RouteDraft>();
         if (source == null || source.stops == null || source.stops.Count == 0)
             return result;
 
-        var currentStops = new List<SnappedStop> { source.stops[0] };
-        int splitIndex = 0;
-
-        for (int i = 0; i < source.stops.Count - 1; i++)
+        var remaining = new List<SnappedStop>(source.stops);
+        int part = 0;
+        while (remaining.Count > 0)
         {
-            var current = source.stops[i];
-            var next = source.stops[i + 1];
-            var sub = graph.FindPathAStar(current.nearestNode, next.nearestNode);
-
-            if (sub != null && sub.Count > 0)
+            RouteCorridorPlanner.RoutePath path = null;
+            bool connected = remaining.Count < 2 || RouteCorridorPlanner.TryBuildPath(graph, Snaps(remaining), out path);
+            if (connected)
             {
-                currentStops.Add(next);
-                continue;
+                AddSplitDraftIfUseful(result, source, remaining, part++);
+                break;
             }
-
-            AddSplitDraftIfUseful(result, source, currentStops, splitIndex++);
-            currentStops = new List<SnappedStop> { next };
+            int cut = Mathf.Clamp(path.failedLeg + 1, 1, remaining.Count);
+            AddSplitDraftIfUseful(result, source, remaining.GetRange(0, cut), part++);
+            remaining = remaining.GetRange(cut, remaining.Count - cut);
         }
-
-        AddSplitDraftIfUseful(result, source, currentStops, splitIndex);
-
-        if (result.Count == 0)
-        {
-            source.debugStatus = "rejected: disconnected stop sequence";
-            result.Add(source);
-        }
-
         return result;
     }
 
@@ -511,22 +538,62 @@ public class OSMRouteImporterEditorTool : EditorWindow
 
         var draft = new RouteDraft
         {
-            name = splitIndex == 0 ? source.name : $"{source.name}_part{splitIndex + 1}",
-            routeRef = source.routeRef
+            name       = splitIndex == 0 ? source.name : $"{source.name}_part{splitIndex + 1}",
+            routeRef   = source.routeRef,
+            axis       = source.axis,
+            returnPool = source.returnPool
         };
         draft.stops.AddRange(stopsSlice);
 
         if (draft.stops.Count < 2)
-        {
             draft.debugStatus = "rejected: disconnected single stop fragment";
-        }
         else if (draft.stops.Count < minStops)
-        {
             draft.debugStatus = $"rejected: disconnected fragment too short ({draft.stops.Count} stops)";
-        }
 
         result.Add(draft);
     }
+
+    /// <summary>
+    /// The return trip uses the stops on the other side of the road along this
+    /// route's stretch of the corridor. Without enough of them, it reverses the
+    /// outbound stops and lets the bus serve them from either side.
+    /// </summary>
+    RouteDraft MakeReturnVariant(RouteDraft d)
+    {
+        var r = new RouteDraft { name = d.name, routeRef = d.routeRef, axis = -d.axis };
+        if (d.returnPool != null && d.returnPool.Count > 0 && d.stops.Count > 0 && d.axis.sqrMagnitude > 0f)
+        {
+            float margin = clusterRadiusMeters * 0.5f;
+            float min = d.stops.Min(s => Vector3.Dot(s.snappedWorld, d.axis)) - margin;
+            float max = d.stops.Max(s => Vector3.Dot(s.snappedWorld, d.axis)) + margin;
+            var pool = d.returnPool.Where(s =>
+            {
+                float along = Vector3.Dot(s.snappedWorld, d.axis);
+                return along >= min && along <= max;
+            }).ToList();
+            if (pool.Count >= Mathf.Max(2, minStops))
+            {
+                var order = RouteCorridorPlanner.OrderCorridor(
+                    pool.Select(s => s.snappedWorld).ToList(), pool.Select(s => s.travel).ToList(),
+                    Enumerable.Range(0, pool.Count).ToList(), -d.axis);
+                r.stops.AddRange(order.Select(i => pool[i]));
+                return r;
+            }
+        }
+
+        for (int i = d.stops.Count - 1; i >= 0; i--)
+        {
+            var original = d.stops[i];
+            var copy = new SnappedStop { stop = original.stop, snappedWorld = original.snappedWorld, snap = original.snap };
+            if (RouteCorridorPlanner.HasEdge(graph, copy.snap.b, copy.snap.a)) copy.snap.direction = 0;
+            copy.travel = RouteCorridorPlanner.TravelDirection(graph, copy.snap);
+            r.stops.Add(copy);
+        }
+        return r;
+    }
+
+    static List<RouteCorridorPlanner.StopSnap> Snaps(List<SnappedStop> stops)
+        => stops.Select(s => s.snap).ToList();
 
     // ── asset writer ──────────────────────────────────────────────────────────
     int SaveOne(string folder, RouteDraft d, bool isReturn)
@@ -534,6 +601,7 @@ public class OSMRouteImporterEditorTool : EditorWindow
         var asset = ScriptableObject.CreateInstance<BusRoute>();
         asset.routeName   = GenerateRouteName(d, isReturn);
         asset.routeNumber = GenerateRouteNumber(d, isReturn);
+        asset.destinationName = GetMeaningfulStopName(d, fromStart: false);
         asset.sourceCityCode = ResolveRouteCityCode();
         RouteNaming.Apply(asset);
         asset.generatedRouteId = $"{asset.sourceCityCode}:{asset.routeNumber}:{d.stops.Count}:{isReturn}";
@@ -883,9 +951,6 @@ public class OSMRouteImporterEditorTool : EditorWindow
     }
 
     // ── maths helpers ─────────────────────────────────────────────────────────
-    static int ChooseNearestEndpoint(Vector3 p, Vector3 a, Vector3 b, int ai, int bi)
-        => (p - a).sqrMagnitude <= (p - b).sqrMagnitude ? ai : bi;
-
     static float ComputeDistanceKm(List<Vector3> pts)
     {
         if (pts == null || pts.Count < 2) return 0f;
@@ -901,20 +966,6 @@ public class OSMRouteImporterEditorTool : EditorWindow
         float driveMin = (d.distanceKm / Mathf.Max(5f, avgKmh)) * 60f;
         float dwellMin = d.stops.Count * 0.35f;
         return driveMin + dwellMin;
-    }
-
-    static int ClassifyDifficulty(RouteDraft d)
-    {
-        if (d.pathWorld.Count < 2)                              return 3;
-        if (d.distanceKm > 18f  && d.stops.Count < 12)         return 2;
-        if (d.stops.Count >= 20 && d.distanceKm < 12f)         return 4;
-
-        // Section 3.4: hilliness term — a route with sustained steep grades is
-        // harder even if it is short and has few stops.
-        if (d.hilliness > 0.08f) return 5;
-        if (d.hilliness > 0.05f) return 4;
-        if (d.hilliness > 0.03f) return 3;
-        return 3;
     }
 
     /// <summary>
@@ -959,76 +1010,6 @@ public class OSMRouteImporterEditorTool : EditorWindow
         return Mathf.Clamp01(rmsGrade / 0.10f);
     }
 
-    // ── clustering ────────────────────────────────────────────────────────────
-    static List<List<SnappedStop>> ClusterByRadius(List<SnappedStop> stops, float radiusMeters)
-    {
-        var clusters = new List<List<SnappedStop>>();
-        if (stops == null || stops.Count == 0) return clusters;
-
-        float r2      = radiusMeters * radiusMeters;
-        var   visited = new bool[stops.Count];
-
-        for (int i = 0; i < stops.Count; i++)
-        {
-            if (visited[i]) continue;
-            visited[i] = true;
-            var cluster = new List<SnappedStop> { stops[i] };
-
-            for (int q = 0; q < cluster.Count; q++)
-            {
-                Vector3 sw = cluster[q].snappedWorld;
-                for (int j = 0; j < stops.Count; j++)
-                {
-                    if (visited[j]) continue;
-                    if ((stops[j].snappedWorld - sw).sqrMagnitude <= r2)
-                    {
-                        visited[j] = true;
-                        cluster.Add(stops[j]);
-                    }
-                }
-            }
-            clusters.Add(cluster);
-        }
-        return clusters;
-    }
-
-    static List<SnappedStop> OrderStopsByGreedyPath(List<SnappedStop> cluster)
-    {
-        // Start from the stop farthest from the centroid, then nearest-neighbour chain.
-        Vector3 centroid = Vector3.zero;
-        for (int i = 0; i < cluster.Count; i++) centroid += cluster[i].snappedWorld;
-        centroid /= Mathf.Max(1, cluster.Count);
-
-        int   startIdx = 0;
-        float bestDist = -1f;
-        for (int i = 0; i < cluster.Count; i++)
-        {
-            float d = (cluster[i].snappedWorld - centroid).sqrMagnitude;
-            if (d > bestDist) { bestDist = d; startIdx = i; }
-        }
-
-        var remaining = new List<SnappedStop>(cluster);
-        var ordered   = new List<SnappedStop>(cluster.Count);
-        var current   = remaining[startIdx];
-        ordered.Add(current);
-        remaining.RemoveAt(startIdx);
-
-        while (remaining.Count > 0)
-        {
-            int   bestIdx  = 0;
-            float bestSqr  = float.MaxValue;
-            for (int i = 0; i < remaining.Count; i++)
-            {
-                float d = (remaining[i].snappedWorld - current.snappedWorld).sqrMagnitude;
-                if (d < bestSqr) { bestSqr = d; bestIdx = i; }
-            }
-            current = remaining[bestIdx];
-            ordered.Add(current);
-            remaining.RemoveAt(bestIdx);
-        }
-        return ordered;
-    }
-
     // ── editor wait ───────────────────────────────────────────────────────────
     static IEnumerator WaitForEditorSeconds(float seconds)
     {
@@ -1050,21 +1031,20 @@ public class OSMRouteImporterEditorTool : EditorWindow
         /// <summary>Route hilliness 0-1: RMS of absolute grade along the path.</summary>
         public float            hilliness;
         public string           debugStatus;
-
-        public RouteDraft MakeReturnVariant()
-        {
-            var r = new RouteDraft { name = name, routeRef = routeRef };
-            r.stops.AddRange(stops);
-            r.stops.Reverse();
-            return r;
-        }
+        /// <summary>Corridor direction this route travels along.</summary>
+        public Vector3          axis;
+        /// <summary>Opposite-direction stops of the same corridor, for the return trip.</summary>
+        public List<SnappedStop> returnPool;
+        public int              uTurns;
     }
 
     class SnappedStop
     {
         public BusStop stop;
         public Vector3 snappedWorld;
-        public int     nearestNode;
+        /// <summary>Direction of travel at the stop (zero when unknown).</summary>
+        public Vector3 travel;
+        public RouteCorridorPlanner.StopSnap snap;
     }
 }
 

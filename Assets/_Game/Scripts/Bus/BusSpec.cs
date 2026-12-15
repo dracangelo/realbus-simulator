@@ -47,8 +47,8 @@ public class BusSpec : ScriptableObject
     public float steerSpeed = 0.1f;
     public float centerOfMassY = 1.6f;
     public float antiRollForce = 8000f;
-    public float maxBrakeTorque = 12000f;
-    public float retarderStrength = 3000f;
+    public float maxBrakeTorque = 36000f;
+    public float retarderStrength = 10500f;
     public float dragCoefficient = 0.65f;
     public float frontalArea = 8.5f;
     public float airDensity = 1.225f;

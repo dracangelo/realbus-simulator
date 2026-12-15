@@ -414,6 +414,7 @@ public class OSMRouteImporter : MonoBehaviour
         route.isRoadPathValidated = parsed.isRoadPathValidated;
         route.routeNumber = parsed.routeRef;
         route.routeName = parsed.routeName;
+        route.destinationName = parsed.destinationName ?? "";
         route.busStops = parsed.stops.ToArray();
         route.SyncLegacyStopsFromBusStops();
         route.distanceKm = parsed.lengthKm;

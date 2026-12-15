@@ -102,7 +102,14 @@ public static class OSMParser
             if (response?.elements == null)
                 return data;
 
-            long syntheticNodeId = 1;
+            // Ways share real OSM node ids where they meet, and that sharing is the
+            // network's junction topology (OSMData.intersectionNodeIds, the street
+            // furniture's STOP / GIVE WAY placement). Overpass "out geom" returns
+            // the ids alongside the geometry, so use them; a way without them (an
+            // Overture conversion, a trimmed file) gets negative synthetic ids,
+            // which cannot collide with real ones.
+            long syntheticNodeId = -1;
+            var seenNodes = new HashSet<long>();
 
             for (int i = 0; i < response.elements.Count; i++)
             {
@@ -119,18 +126,14 @@ public static class OSMParser
                         way.tags[kvp.Key] = kvp.Value;
                 }
 
+                bool realIds = elem.nodeRefs != null && elem.nodeRefs.Count == elem.geometry.Count;
                 for (int p = 0; p < elem.geometry.Count; p++)
                 {
                     var point = elem.geometry[p];
-                    var node = new OSMNode
-                    {
-                        id = syntheticNodeId++,
-                        lat = point.lat,
-                        lon = point.lon
-                    };
-
-                    data.nodes.Add(node);
-                    way.nodeRefs.Add(node.id);
+                    long nodeId = realIds ? elem.nodeRefs[p] : syntheticNodeId--;
+                    if (seenNodes.Add(nodeId))
+                        data.nodes.Add(new OSMNode { id = nodeId, lat = point.lat, lon = point.lon });
+                    way.nodeRefs.Add(nodeId);
                 }
 
                 data.ways.Add(way);

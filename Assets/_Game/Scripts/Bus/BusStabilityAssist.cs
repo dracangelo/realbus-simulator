@@ -41,6 +41,7 @@ public class BusStabilityAssist : MonoBehaviour
     public float maxAngularVelocityDegPerSec = 140f;
 
     Rigidbody rb;
+    RoadSurfaceFrictionController friction;
 
     public void Bind(BusController controller, Rigidbody body = null)
     {
@@ -71,7 +72,12 @@ public class BusStabilityAssist : MonoBehaviour
         Vector3 inertia = rb.inertiaTensor;
         float gravity = Physics.gravity.magnitude;
 
-        float yawTorque = AngularDamperTorque(yawRate, inertia.y, yawDamping * ramp, MaxCorrectionTorque(rb.mass, gravity, yawTorqueFactor));
+        // Yaw correction (ESC) works through the tyres, so it can only do as much as
+        // the road allows: on ice it can no longer hold a sliding bus straight.
+        // Roll and pitch stand in for suspension dampers and do not depend on grip.
+        if (friction == null) friction = GetComponent<RoadSurfaceFrictionController>();
+        float grip = AverageGrip(friction, bus != null && bus.allWheels != null ? bus.allWheels.Length : 0);
+        float yawTorque = AngularDamperTorque(yawRate, inertia.y, yawDamping * ramp, MaxCorrectionTorque(rb.mass, gravity, yawTorqueFactor) * grip);
         float rollTorque = AngularDamperTorque(rollRate, inertia.z, rollDamping * ramp, MaxCorrectionTorque(rb.mass, gravity, rollTorqueFactor));
         float pitchTorque = AngularDamperTorque(pitchRate, inertia.x, pitchDamping * ramp, MaxCorrectionTorque(rb.mass, gravity, pitchTorqueFactor));
 
@@ -80,6 +86,15 @@ public class BusStabilityAssist : MonoBehaviour
         float ceiling = Mathf.Abs(maxAngularVelocityDegPerSec) * Mathf.Deg2Rad;
         if (ceiling > 0.01f && angular.sqrMagnitude > ceiling * ceiling)
             rb.angularVelocity = angular.normalized * ceiling;
+    }
+
+    /// <summary>Mean tyre grip relative to dry asphalt, clamped to 0.1..1 (1 without a friction controller).</summary>
+    public static float AverageGrip(RoadSurfaceFrictionController friction, int wheelCount)
+    {
+        if (friction == null || wheelCount <= 0) return 1f;
+        float sum = 0f;
+        for (int i = 0; i < wheelCount; i++) sum += friction.ConditionAt(i).grip;
+        return Mathf.Clamp(sum / wheelCount, 0.1f, 1f);
     }
 
     /// <summary>0 at a standstill, 1 once the bus reaches full-effect speed.</summary>

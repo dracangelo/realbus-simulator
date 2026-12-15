@@ -301,6 +301,8 @@ public class DynamicEventSystem : MonoBehaviour
             TryActivateDetour(ev);
             ScoreTracker.Instance?.ApplyDynamicEventImpact(0f, 6f, ev.title, false);
         }
+        else if (ev.type == DynamicEventType.ConstructionZone)
+            ShowWorkZone();
 
         Debug.Log($"DynamicEventSystem: Activated {ev.title} — {ev.description}");
     }
@@ -345,8 +347,27 @@ public class DynamicEventSystem : MonoBehaviour
             return;
 
         activeEvent.resolved = true;
+        if (activeEvent.type == DynamicEventType.ConstructionZone)
+            StreetFurnitureStreamer.Instance?.ClearWorkZone();
         completedEvents.Add(activeEvent);
         activeEvent = null;
+    }
+
+    /// <summary>
+    /// Puts the works on the road ahead: ROAD WORKS board, cone taper and jersey
+    /// barriers closing the nearside lane, on the route about 220 m in front of the bus.
+    /// </summary>
+    void ShowWorkZone()
+    {
+        var mission = MissionManager.Instance;
+        var furniture = StreetFurnitureStreamer.Instance;
+        if (mission == null || furniture == null) return;
+        if (!mission.TryGetGuidancePointAhead(220f, out Vector3 start) ||
+            !mission.TryGetGuidancePointAhead(232f, out Vector3 further)) return;
+        Vector3 travel = further - start;
+        travel.y = 0f;
+        if (travel.sqrMagnitude < 1f) return;
+        furniture.ShowWorkZone(start, travel.normalized);
     }
 
     void ApplySuddenWeatherTransition()

@@ -61,6 +61,7 @@
     <Compile Include="Assets/_Game/Scripts/Editor/Phase3MapTools.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/ImportedModelTextureBinder.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/AIRoadGraphGenerator.cs" />
+    <Compile Include="Assets/_Game/Scripts/Editor/AssetContactSheet.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/MenuFlowSmokeCheck.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/ImportedModelImportSettings.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/ParkingLotModelPostprocessor.cs" />
@@ -70,11 +71,14 @@
     <Compile Include="Assets/_Game/Scripts/Editor/ImportedModelWiringGenerator.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/CityJsonBulkDownloader.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/BuildingModelImporter.cs" />
+    <Compile Include="Assets/_Game/Scripts/Editor/RoadSurfaceTextureImport.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/CitySelectBuilder.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/GasStationMaterialBinder.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/RouteSelectBuilder.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/SampleWorldGenerator.cs" />
+    <Compile Include="Assets/_Game/Scripts/Editor/StreetscapeCapture.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/CountrySelectBuilder.cs" />
+    <Compile Include="Assets/_Game/Scripts/Editor/StreetFurnitureImporter.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/BuildingCatalogPreview.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/OvertureBuildingImporter.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/LiveCityModelImporter.cs" />

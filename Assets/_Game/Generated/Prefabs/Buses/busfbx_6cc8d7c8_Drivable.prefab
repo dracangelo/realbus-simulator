@@ -321,8 +321,8 @@ MonoBehaviour:
   rearWheels:
   - {fileID: 2596560237176342804}
   - {fileID: 2012769120169929517}
-  maxBrakeTorque: 12000
-  retarderStrength: 3000
+  maxBrakeTorque: 36000
+  retarderStrength: 10500
   releaseParkingBrakeOnThrottle: 1
   autoRetarderEngageGrade: -0.06
   autoRetarderMinSpeedKmh: 15

@@ -37,8 +37,78 @@ Runtime OSMRouteImporter supports optional `localRoadsJson` and `localRoutesJson
 - Cache corruption falls through to re-download, HTTP errors do not globally declare the device offline, LRU jobs are serialized, and predownload cancellation drains workers before a new download can start. Predownload textures are destroyed and byte estimates use cached file size. OfflineMapsUI reports failed tiles/cancellation rather than presenting every 100% response count as offline-ready.
 - Queries format decimals invariantly and union stop/fuel selections. Relation resolution joins ways and node tags. Route parsing includes every member way, honors reverse member direction, and recognizes platform roles.
 - RoadGraph handles `oneway=-1`, roundabouts, incoming-only snap segments, OSM node identity at grade-separated crossings, and speeds above the default heuristic ceiling. Directed path construction rejects unreachable legs and updates metrics after routing.
-- RoadSurfaceType carries OSM surface metadata without requiring new project tags. The wheel surface detector recognizes asphalt, cobblestone/sett, and dirt/gravel. Wet-road grip remains the existing 0.7 multiplier.
+- RoadSurfaceType carries OSM surface metadata without requiring new project tags. The wheel surface detector recognizes asphalt, cobblestone/sett, and dirt/gravel. Grip follows the 3.3 table (asphalt 1.0×, cobblestone 0.85×, dirt 0.65×, wet asphalt 0.7×). `RoadConditions` adds per-surface wet behaviour, rolling resistance, aquaplaning, snow and ice; see Phase2PhysicsSetup.md. Production roads read OSM `surface`/`smoothness`, and shoulders are dirt.
 - Phase3City1 is Nairobi. Phase3City2–5 are explicitly disabled placeholders, with no additional city downloads. City selection clears stale streamed tiles when moving the origin. WGS84 validation accepts (0,0) and rejects NaN/out-of-range coordinates.
+
+## Route planning (3.7A): one planner for both tools
+
+`RouteCorridorPlanner` (OSM folder) holds the routing used by both the runtime importer (`RoadRoutePathBuilder`) and the editor generator (**Auto-Generate Bus Routes**):
+
+- **Snap with direction.** Each stop projects onto the nearest directed road segment, within *Max stop→road snap* (default 60 m). On one-way roads it travels with the road. In the editor generator, a stop more than 1.5 m to one side of a two-way road takes that side's direction of travel. *Driving side* defaults to the matched city's country, otherwise left-hand (Kenya). Runtime relation imports keep their stop order and leave two-way stops undirected.
+- **Legs.** The bus leaves each stop in its direction and arrives at the next from behind. Each leg takes the shortest legal path, and U-turns cost 600 m. Paths now pass through the stop points instead of the nearest intersection. Drafts that still contain a U-turn are flagged `usable, N U-turn(s): check stop order`.
+- **Corridors.** Clusters are split by direction of travel. Near-duplicate stops (platform plus stop position, *Merge duplicate stops within*, default 25 m) are merged. Stops are ordered along the corridor's main axis, with backtracking penalised. A corridor with more than *Max stops* is split into consecutive routes instead of being discarded. The return variant uses the opposite-direction stops on the same stretch; if there are too few, it reverses the outbound stops.
+- **Difficulty.** One classifier: highway 2 (at least half the length on motorway/trunk or roads ≥ 70 km/h), urban dense 4 (stops under 400 m apart, or slow streets with stops under 600 m apart), suburban 3, plus one step (up to 5) for a hilly route. Before a path exists, stop spacing decides. Route time is estimated after difficulty, fixing an ordering bug where every draft was timed as difficulty 3.
+- **Destination.** `BusRoute.destinationName` is filled from OSM `to` (runtime) or the last meaningful stop name (editor). The HUD shows it, falling back to parsing the route name for older assets.
+
+## Map streaming indicator (3.4)
+
+`TileStreamManager` adds `TileStreamingIndicator`. It shows a spinner in the top-left of the safe area while Mapbox tiles download or tile LOD meshes build. It appears after 0.4 s of activity and hides after 0.3 s idle. A scene-assigned `loadingSpinner` image is used if present; before this change that field was never assigned, so no indicator ever showed.
+
+Offline maps (3.5) live in Settings → Depot downloads (city selector, MB estimate, progress, cancel). The older `OfflineMapsUI` component is not used by any scene.
+
+## Street life: road surfaces, lamps, signs, guardrails
+
+**Setup.** Run **Tools → RealBus → Setup → Build Street Furniture** once, or let it run by itself the first time the editor opens. It writes `Resources/StreetFurnitureCatalog.asset`, one prefab per item under `Resources/StreetFurniture/` with baked meshes (the source FBXs are git-ignored), and a report at `Generated/STREET_FURNITURE.md`. The road textures under `Resources/RoadSurfaces/` come from `tools/build_road_surface_textures.py`.
+
+- **Road surfaces (`RoadSurfaceLibrary`).** Each way gets one of six shared looks:
+  - fresh asphalt, worn asphalt, old asphalt and cracked asphalt, cut from the road packs' textures without their painted lines;
+  - concrete, used for concrete and paving tags;
+  - murram, used for dirt and gravel tags.
+
+  Surface tags decide first, then `smoothness`, then the road class with a fixed per-way roll (motorways mostly fresh, residential streets mostly old or cracked). `RealBus/Asphalt` maps the texture along the road (`_RoadSpace`), so it follows bends, and the ribbon now has tangents, so the normal maps light correctly. The shader reads the road weather that the tyres use (`RoadConditions.PublishToShaders`): wet roads darken and shine, puddles collect in wheel ruts, ice glazes, and snow wears away in the wheel tracks.
+- **Lamps (`StreetFurnitureLayout.LampRuleFor`).** Every lit road is lamped; there is no 700-lamp budget any more.
+
+  | Road | Lamp | Position | Spacing |
+  |---|---|---|---|
+  | Motorway or trunk with a central median | Highway double mast | Median | 42 m |
+  | Other motorway or trunk | Highway single | Nearside; both sides staggered on two-way roads | 40–44 m |
+  | Primary or secondary with a median | Double-arm pole | Median | 34 m |
+  | Primary or secondary, 11 m or wider | Single-arm pole | Both sides, staggered | 36 m |
+  | Other primary or secondary | Single-arm pole | Nearside | 34 m |
+  | Tertiary | Crossbar double lamp | Nearside | 38 m |
+  | Residential, unclassified, living street | Single-arm pole at 0.85 scale | Nearside | 42 m |
+
+  Service roads, tracks, `lit=no` and unpaved roads stay dark unless tagged `lit=yes`. Poles stand 0.9 m behind the kerb with the arm over the road, and never within 11 m of a junction node.
+- **Signs, from the road network.**
+  - A minor approach to a bigger road gets STOP when the bigger road is primary or above, otherwise GIVE WAY. The board stands 6 m before the node, is withdrawn if a traffic signal stands within 30 m, and is not placed for traffic on a roundabout ring.
+  - Roundabout entries get GIVE WAY plus a roundabout warning 45 m ahead.
+  - One-way streets produce NO LEFT/RIGHT TURN, or TURN LEFT/RIGHT when only one way out is open.
+  - Slip roads joining a motorway or trunk get MERGE.
+  - Posted limits of 30, 40 or 50 are signed 20 m in and repeated every 700 m. There is no board for 60 or 80, so none is invented.
+  - Roads at 60 km/h or more, and all trunk roads and motorways, get a bend warning 60 m before any curve of more than 45° within 50 m. The board is mirrored for left bends. Undivided main roads also get NO OVERTAKING there.
+  - KEEP LEFT stands on each median nose, mirrored where traffic keeps right.
+  - TWO-WAY marks the point where a one-way street opens out.
+  - UNEVEN ROAD or SLIPPERY marks the entries to unpaved, rough, cobbled or muddy roads.
+  - PARKING marks the start of a car-park aisle.
+  - Bollards stand on the corners of primary and secondary crossroads.
+- **Streaming (`StreetFurnitureStreamer`).**
+  - The road builder passes each way's source nodes in as it is built.
+  - Placements on any road surface, or too close to an earlier prop, are dropped.
+  - Placements are held in a 64 m grid and spawned from pools within 360 m of the camera, nearest first.
+  - At spawn, a placement inside a building footprint, or overlapping a static collider at head height, is dropped.
+  - Lamp poles carry a thin collider.
+- **Night.**
+  - Lamp glass and the poles' emission maps glow on runtime copies of their materials.
+  - Every lamp throws an additive light pool on the road (`RealBus/LightPool`).
+  - The 12 nearest lamp heads (6 on mobile), within 170 m, carry a pooled spot light with no shadows. The quality tier's pixel-light count still applies.
+- **Guardrails (`GuardrailBuilder`).** A W-beam rail with posts every 4 m lines both edges of motorways, motorway slip roads and road bridges. It uses the road pack's battered-steel texture and is built to follow the road. It opens wherever another road's surface comes within 1.5 m, so slip roads and junctions stay open. It is visual only; the existing kerb colliders still hold the bus.
+- **Road works.** A `ConstructionZone` event closes the nearside lane about 220 m ahead on the route: ROAD WORKS 70 m before, a seven-cone taper, jersey barriers along 40 m, and cones closing the end. These are visual only and are cleared when the event resolves.
+- Random road signs on the kerb (`LiveCityStreamer.roadSignPercent`) are gone. `StreetLightManager` is replaced by the streamer.
+- **Junction topology fix.** `OSMParser.ParseOverpassJson` gave every geometry point a new synthetic id, so no two ways ever shared a node and the loaded network had no junctions (`OSMData.intersectionNodeIds` was always empty). It now keeps the OSM node ids that Overpass returns with `out geom`. Nairobi's 870 road ways meet at 699 junctions, 100 of them crossroads. A way without ids gets negative synthetic ids, which cannot collide with real ones.
+
+Checks: `StreetFurnitureTests` (22 EditMode tests: lamp rules and spacing, junction, roundabout, merge and turn signs, bends, speed limits, work zone, guardrail mesh, `MeasureLamp`, surface looks, road-weather globals, the parser keeping shared node ids). Two batch tools check the visuals:
+- `AssetContactSheet.RunBatch` renders every generated prefab from -Z, so you can confirm each sign shows its face and each lamp arm reaches to +X.
+- `StreetscapeCapture.Run` plays GameScene and writes day, dusk and night views plus a driver's view of the nearest junction sign. It logs counts; a typical Nairobi run has about 2,000 placements, about 130 spawned around the bus, 12 realtime lamps and about 30 guardrail runs.
 
 ## Depot yards
 

@@ -34,10 +34,8 @@ public class LiveCityStreamer : MonoBehaviour
     [Min(1)] public int instancesPerFrame = 16;
     [Tooltip("Chance a kerb sample plants the first row of greenery behind it, so streets have depth instead of a single line of trees.")]
     [Range(0f, 1f)] public float secondRowChance = 0.95f;
-    [Tooltip("Share of kerb samples that become a street light, in percent. StreetLightManager handles aligned 40m street lighting.")]
-    [Range(0, 20)] public int streetLightPercent = 0;
-    [Tooltip("Share of kerb samples that become a road sign, in percent. Keep it low: signs should mark real road features, not fill every kerb.")]
-    [Range(0, 20)] public int roadSignPercent = 1;
+    // Street lights and road signs are not kerb scatter: StreetFurnitureStreamer
+    // places lamps along every lit road and signs where the road network needs them.
     [Tooltip("Extra distance behind the kerb row for the first planting row, in metres.")]
     public float secondRowOffset = 3.2f;
     [Tooltip("How many planting rows may stand behind the kerb row, each half as likely as the one in front of it.")]
@@ -446,14 +444,11 @@ public class LiveCityStreamer : MonoBehaviour
         LiveCityCatalog.Kind kind;
         // Keep greenery as the dominant street dressing while reserving a visible
         // share for walkers. They are capped and only spawned inside the near ring.
-        // Street lights and road signs take a configurable share of kerb samples.
-        int lightEnd = Mathf.Min(96, 89 + Mathf.Clamp(streetLightPercent, 0, 20));
-        int signEnd = Mathf.Min(97, lightEnd + Mathf.Clamp(roadSignPercent, 0, 20));
+        // A random sign on a random kerb told the driver nothing, so signs and
+        // lamps come from StreetFurnitureStreamer instead.
         if (roll < 50) kind = LiveCityCatalog.Kind.Tree;
         else if (roll < 84) kind = LiveCityCatalog.Kind.Plant;
         else if (roll < 89) kind = LiveCityCatalog.Kind.Pedestrian;
-        else if (roll < lightEnd) kind = LiveCityCatalog.Kind.StreetLight;
-        else if (roll < signEnd) kind = LiveCityCatalog.Kind.RoadSign;
         else if (roll < 94) kind = LiveCityCatalog.Kind.Bench;
         else if (roll < 97) kind = LiveCityCatalog.Kind.Billboard;
         else kind = LiveCityCatalog.Kind.Rock;

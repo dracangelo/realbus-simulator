@@ -231,7 +231,9 @@ public class HUDManager : MonoBehaviour
     void UpdateRouteReadout(float speed)
     {
         BusRoute activeRoute = mission != null && mission.currentRoute != null ? mission.currentRoute : GameState.Instance != null ? GameState.Instance.selectedRoute : null;
-        string destination = activeRoute != null ? DisplayDestination(activeRoute.routeName) : Localization.Get("hud.freeDrive");
+        string destination = activeRoute == null ? Localization.Get("hud.freeDrive")
+            : !string.IsNullOrWhiteSpace(activeRoute.destinationName) ? activeRoute.destinationName.Trim().ToUpperInvariant()
+            : DisplayDestination(activeRoute.routeName);
         if (routeBadgeText != null) routeBadgeText.text = activeRoute != null ? ShortRouteNumber(activeRoute.routeNumber) : "FF";
         if (routeNameText != null) routeNameText.text = destination;
         if (destinationText != null) destinationText.text = destination;

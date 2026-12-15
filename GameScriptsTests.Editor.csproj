@@ -66,6 +66,7 @@
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/GameScriptsTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/RouteNavigationTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/TrafficSignalTests.cs" />
+    <Compile Include="Assets/_Game/Scripts/Tests/Editor/StreetFurnitureTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/GameplayRulesTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/TrafficLiveryTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/MapTileWindowTests.cs" />

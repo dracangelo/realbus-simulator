@@ -406,31 +406,14 @@ public static class BusRouteParser
     // ── Difficulty classifier (section 3.7A) ──────────────────────────
 
     /// <summary>
-    /// 1 = easiest, 5 = hardest.
-    /// Logic: urban dense (many stops, short gaps) = harder.
-    /// Highway routes (fewer stops, high speed) = easier.
+    /// Before a road path exists only stop spacing is known; see
+    /// <see cref="RouteCorridorPlanner.ClassifyDifficulty"/>. RoadRoutePathBuilder
+    /// re-classifies on the actual roads once the path is built.
     /// </summary>
     static void ClassifyDifficulty(ParsedBusRoute route)
     {
-        if (route.stops.Count == 0) { route.difficulty = 3; return; }
-
-        float avgGapKm = route.stops.Count > 1
-            ? route.lengthKm / (route.stops.Count - 1)
-            : route.lengthKm;
-
-        // Dense urban: tight stops, short total route.
-        if (avgGapKm < 0.4f && route.lengthKm < 8f)
-        { route.difficulty = 4; return; }
-
-        // Suburban: moderate gap.
-        if (avgGapKm < 0.8f)
-        { route.difficulty = 3; return; }
-
-        // Highway express: wide gaps, long route.
-        if (avgGapKm > 1.5f && route.lengthKm > 12f)
-        { route.difficulty = 2; return; }
-
-        route.difficulty = 3; // default suburban
+        route.difficulty = route.stops.Count == 0 ? 3
+            : RouteCorridorPlanner.ClassifyDifficulty(route.lengthKm, route.stops.Count, -1f, 0f);
     }
 
     // ── Stop heading ──────────────────────────────────────────────────
