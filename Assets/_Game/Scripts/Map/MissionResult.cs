@@ -31,6 +31,13 @@ public class MissionResult
     public int redLightViolations;
     public int totalViolations;
     public string violationSummary;
+    /// <summary>Every violation of the trip, in order, for the debrief.</summary>
+    public List<ViolationLogEntry> violationLog = new List<ViolationLogEntry>();
+    public float violationPenaltyPoints;
+    /// <summary>XP the violations took off the award.</summary>
+    public int violationXpDeducted;
+    /// <summary>Reputation the violations cost.</summary>
+    public float violationReputationCost;
     public string missionTypeLabel;
     public string missionObjectiveSummary;
     public bool scenarioObjectivePassed;
@@ -96,6 +103,29 @@ public class MissionResult
         var violationSystem = ExtendedTrafficViolationSystem.Instance;
         result.totalViolations = violationSystem != null ? violationSystem.TotalViolationCount : result.redLightViolations;
         result.violationSummary = violationSystem != null ? violationSystem.GetViolationSummary() : $"SIG {result.redLightViolations}";
+        int violationXp = 0;
+        if (violationSystem != null)
+        {
+            foreach (var record in violationSystem.Violations)
+            {
+                if (record == null) continue;
+                result.violationLog.Add(new ViolationLogEntry
+                {
+                    type = record.type.ToString(),
+                    label = ViolationRules.Label(record.type),
+                    description = record.description,
+                    penalty = record.penalty,
+                    minute = record.missionSeconds / 60f
+                });
+                result.violationPenaltyPoints += record.penalty;
+                violationXp += ViolationRules.XpCost(record.penalty);
+                result.violationReputationCost += ViolationRules.ReputationCost(record.type, record.penalty);
+            }
+        }
+        else
+        {
+            result.violationReputationCost = result.totalViolations * 1.5f;
+        }
         result.missionTypeLabel = missionData != null ? missionData.GetMissionTypeLabel() : "Scheduled Route";
         result.missionObjectiveSummary = missionData != null ? missionData.GetScenarioObjectiveText() : "Complete the assigned service.";
         result.dynamicEventsTriggered = DynamicEventSystem.Instance != null ? DynamicEventSystem.Instance.TriggeredEventCount : 0;
@@ -121,12 +151,14 @@ public class MissionResult
 
         ApplyScenarioOutcome(result, missionData);
 
-        result.xpEarned = Mathf.Max(0, result.xpEarned);
+        // Violations come off the award, never below nothing.
+        result.violationXpDeducted = Mathf.Clamp(violationXp, 0, Mathf.Max(0, result.xpEarned));
+        result.xpEarned = Mathf.Max(0, result.xpEarned - result.violationXpDeducted);
 
         if (GameState.Instance != null && GameState.Instance.economy != null)
         {
             float reputation = Mathf.Clamp(
-                GameState.Instance.economy.driverReputationRating - (result.totalViolations * 1.5f) + ((result.satisfactionScore - 60f) * 0.05f),
+                GameState.Instance.economy.driverReputationRating - result.violationReputationCost + ((result.satisfactionScore - 60f) * 0.05f),
                 0f, 100f);
             GameState.Instance.economy.driverReputationRating = reputation;
             result.driverReputationRating = reputation;
@@ -249,4 +281,17 @@ public class MissionResult
             ? null
             : JsonUtility.FromJson<MissionResult>(payload);
     }
+}
+
+/// <summary>One violation as the debrief shows it.</summary>
+[System.Serializable]
+public class ViolationLogEntry
+{
+    /// <summary>The <see cref="TrafficViolationType"/> name.</summary>
+    public string type;
+    public string label;
+    public string description;
+    public float penalty;
+    /// <summary>Minutes into the trip.</summary>
+    public float minute;
 }

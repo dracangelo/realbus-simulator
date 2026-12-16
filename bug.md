@@ -45,3 +45,64 @@ Current-source GameScene smoke (Unity 6000.6.0f1, 2026-12-05, 08:00 Clear): **pa
 
 ---
 
+
+## 3. Assets to download (wish list, 2026-12-16)
+
+The code already accepts these and places them; what's missing is the art. Listed by how much each one lifts the game, highest first. Audio is left out on purpose (see 1.2).
+
+**Budgets for the Samsung A54 (the reference device).** Traffic cars under 20k triangles, the player bus under 80k including its interior, people under 4k, trees under 3k with a billboard LOD. Textures at 1024 px (2048 px only for the player bus and its cockpit), imported as ASTC. Models as FBX or GLB, in metres, Y-up, +Z forward, with the pivot at ground level. Put each one in `Assets/unity models/<category>/`; the importers find them by folder. Check each licence allows commercial use in a paid mobile game. CC0 is safest; CC-BY needs a credit screen.
+
+### Highest impact
+
+- [ ] **A right-hand-drive bus cockpit and interior.** Steering wheel on the right, dashboard, driver's seat, cab door, handrails, passenger seats and a ticket area, ideally as part of a city bus or 33-seater bus model. First-person view is where players spend their time, and today it looks into an empty shell. Look for "bus interior" or "bus cockpit" models with separate wheel and door meshes.
+- [ ] **A matatu (14-seat minibus, HiAce or Caravan style).** It needs opening side and sliding doors. Kenya's most recognisable vehicle; the traffic system already spawns matatus but has to borrow other models. Use a generic body and paint our own graffiti-style liveries; don't copy a real sacco's artwork.
+- [ ] **Realistic everyday traffic.** Today's traffic set is mostly stylised sports cars (Lambo, Bugatti, GTR), which look wrong in Nairobi. Wanted, as realistic low-poly vehicles:
+  - Toyota-style saloons and station wagons
+  - double-cab pickups
+  - a Land Cruiser-style 4x4
+  - Probox-style vans
+  - a small lorry (Isuzu FRR or NQR style)
+  - a fuel tanker
+  - a flatbed lorry
+- [ ] **Boda boda motorcycles with riders,** plus a **tuk-tuk** and a **handcart (mkokoteni).** The motorcycles need a rider and pillion and their own animation.
+- [ ] **Emergency and service vehicles:** an ambulance, a police double-cab, a fire engine, a utility truck, and a county refuse truck. Light-bar meshes should be separate so the lamp code can flash them.
+- [ ] **People with African skin tones** (low poly, roughly 2–4k triangles, rigged to a humanoid skeleton). Wanted:
+  - office wear, market traders, school uniforms (sweater plus shorts or skirt), elderly passengers, mothers carrying babies
+  - with animations from Mixamo (free with an Adobe account): walk, idle, sit, climb steps, hail a bus (arm out), pay a fare, phone call, carry a bag on the head
+  - today's pavement crowd and passengers are box figures and proxies, so this is the biggest visual jump after the cockpit
+
+### Environment, Nairobi look
+
+- [ ] **Shopfront and kiosk kit:** a mabati (corrugated iron) kiosk, a duka with a painted wall and roller shutter, a market stall with an umbrella, a mitumba clothes rack, a phone-credit stand, a roadside fruit stand, a water tank on a stand, and painted advertising walls (with generic, made-up brands).
+- [ ] **Kenyan-style buildings:**
+  - 4–8 storey flats with balconies and window grilles
+  - concrete commercial blocks with ground-floor shops
+  - single-storey stone houses with iron roofs
+  - a petrol station canopy with no brand
+  - a church and a mosque as landmarks
+- [ ] **Trees and plants of the Highlands:** jacaranda (purple flowering), Nandi flame, acacia (umbrella thorn), eucalyptus, croton and hedge shrubs, bougainvillea on walls, and a dry grass verge. Today's set leans on European trees (hornbeam) and coconut palms, which belong on the coast, not in Nairobi.
+- [ ] **Road textures** (ambientCG and Poly Haven are CC0):
+  - red murram soil and dusty road shoulders
+  - patched and pot-holed asphalt with decals
+  - painted kerbs (black and yellow)
+  - zebra crossings
+  - speed bump markings
+  - faded lane paint
+- [ ] **Kenyan road signs.** Kenya uses UK-derived designs: stop, give way, the bus stop sign, no entry, speed limits in km/h, school zone.
+- [ ] **Bus stops:** a Kenyan concrete stage shelter, a stage at a matatu terminus, and a stage sign pole. The current set is British and German shelters.
+- [ ] **Streetlights and poles:** a concrete electricity pole with transformer and wires, and a solar streetlight.
+
+### Sky, weather, effects
+
+- [ ] **Several CC0 HDRI skies from Poly Haven:** clear midday, hazy afternoon, sunset, overcast, night. The day/night cycle can blend them.
+- [ ] **Windscreen rain:** a droplet normal map and a wiper-wipe mask, so rain is visible from the cockpit.
+- [ ] **Particle textures:** exhaust smoke, dust kicked up off murram, a headlight flare, and a rain splash sprite sheet.
+- [ ] **Matatu livery art and decals:** generic, original graffiti-style designs, plus route-number stickers and windscreen banners.
+
+### UI
+
+- [ ] **A symbol fallback font**, for example Noto Sans Symbols 2 (free, OFL licence). The UI fonts have no ★, →, – or • glyphs, so these show as boxes. With a fallback font, text can use them again.
+- [ ] **An icon set:** Material Symbols (Apache 2.0) covers fuel, doors, A/C, wipers, hazard lights and the kneeling bus.
+- [ ] **City photos or renders** for the city cards and loading screens, one per city.
+
+---

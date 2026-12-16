@@ -362,12 +362,12 @@ public class HUDManager : MonoBehaviour
     {
         if (string.IsNullOrWhiteSpace(routeNumber)) return "•";
         string trimmed = routeNumber.Trim();
-        // Every route now starts with the city namespace. The roundel needs the
-        // service number, not three letters of "NBO" on every bus in the city.
-        if (trimmed.StartsWith(RouteNaming.CityPrefix + "-", System.StringComparison.OrdinalIgnoreCase))
+        // Codes carry their city namespace ("NBO-8", "BER-12"). The roundel needs
+        // the service number, not the same three letters on every bus in the city.
+        if (RouteNaming.HasCityPrefix(trimmed))
         {
-            trimmed = trimmed.Substring(RouteNaming.CityPrefix.Length + 1).TrimStart('-', '_', ' ');
-            if (trimmed.Length == 0) return RouteNaming.CityPrefix;
+            trimmed = RouteNaming.StripAnyCityCode(trimmed);
+            if (trimmed.Length == 0) return "•";
         }
         return trimmed.Length <= 3 ? trimmed.ToUpperInvariant() : trimmed.Substring(0, 3).ToUpperInvariant();
     }
@@ -390,6 +390,11 @@ public class HUDManager : MonoBehaviour
 
         int paren = value.LastIndexOf(" (", System.StringComparison.Ordinal);
         if (paren > 0) value = value.Substring(0, paren);
+
+        // Routes are named "Start - End": the sign shows where the bus is going.
+        int dash = value.LastIndexOf(RouteNaming.Separator, System.StringComparison.Ordinal);
+        if (dash > 0 && value.Length - dash > RouteNaming.Separator.Length)
+            value = value.Substring(dash + RouteNaming.Separator.Length);
 
         value = value.Trim(' ', '-', '•', '|');
         return value.Length == 0 ? routeName.Trim().ToUpperInvariant() : value.ToUpperInvariant();

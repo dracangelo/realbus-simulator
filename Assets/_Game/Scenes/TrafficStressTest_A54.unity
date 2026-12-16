@@ -53102,7 +53102,7 @@ MonoBehaviour:
     x: 12
     y: 12
     width: 360
-    height: 140
+    height: 170
   showLegend: 1
   legendRect:
     serializedVersion: 2

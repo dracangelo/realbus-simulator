@@ -54,18 +54,29 @@ public class MobileCameraController : MonoBehaviour
         float height = Mathf.Max(2.8f, busLocalBounds.size.y);
         float length = Mathf.Max(7f, busLocalBounds.size.z);
         float front = busLocalBounds.max.z;
-        localPosition = CockpitEyeLocal(busLocalBounds);
+        localPosition = CockpitEyeLocal(busLocalBounds, rightHandDrive);
         localRotation = RotationTowardCockpitRoad(localPosition, front, length, height);
         return true;
     }
 
-    static Vector3 CockpitEyeLocal(Bounds bounds)
+    /// <summary>
+    /// Where the driver's eye sits in the bus's local space (+X right, +Z forward).
+    /// Buses are built for the side of the road they drive on: right-hand drive
+    /// where traffic keeps left (Kenya, the UK, Japan), so the driver sits by the
+    /// centre line and the passenger door is on the kerb side.
+    /// </summary>
+    public static Vector3 CockpitEyeLocal(Bounds bounds, bool rightHandDrive)
     {
         float width = Mathf.Max(2.2f, bounds.size.x);
         float height = Mathf.Max(2.8f, bounds.size.y);
         float length = Mathf.Max(7f, bounds.size.z);
-        return new Vector3(-width * .22f, bounds.min.y + height * .53f, bounds.max.z - length * .115f);
+        float side = rightHandDrive ? 1f : -1f;
+        return new Vector3(bounds.center.x + side * width * .22f, bounds.min.y + height * .53f, bounds.max.z - length * .115f);
     }
+
+    /// <summary>True when the bus is right-hand drive: the driver sits on the right.</summary>
+    public bool RightHandDrive => rightHandDrive;
+    bool rightHandDrive = true;
 
     /// <summary>Briefly turns the cockpit view toward a point (a tapped switch).</summary>
     public void NudgeToward(Vector3 worldPoint)
@@ -155,6 +166,7 @@ public class MobileCameraController : MonoBehaviour
         binding = null;
         if (bus == null || targetCamera == null) { SetMirrorVisible(false); yield break; }
         busLocalBounds = CalculateLocalVisualBounds(bus.transform);
+        rightHandDrive = AIRoadGraph.ResolveDrivesOnLeft();
         baseFieldOfView = targetCamera.fieldOfView > 30f ? targetCamera.fieldOfView : 60f;
         CurrentPreset = (BusCameraPreset)Mathf.Clamp(PlayerPrefs.GetInt("RealBus.CameraPreset", 0), 0, 3);
         lastBusYaw = bus.transform.eulerAngles.y;
@@ -364,7 +376,7 @@ public class MobileCameraController : MonoBehaviour
 
         if (CurrentPreset == BusCameraPreset.Cockpit)
         {
-            targetLocalPosition = CockpitEyeLocal(busLocalBounds);
+            targetLocalPosition = CockpitEyeLocal(busLocalBounds, rightHandDrive);
             targetLocalRotation = RotationTowardCockpitRoad(targetLocalPosition, front, length, height);
         }
         else if (CurrentPreset == BusCameraPreset.WideChase)
@@ -396,7 +408,7 @@ public class MobileCameraController : MonoBehaviour
 
     Quaternion RotationTowardCockpitRoad(Vector3 cameraLocalPosition, float front, float length, float height)
     {
-        Vector3 roadFocus = new Vector3(0f, busLocalBounds.min.y + height * .30f, front + length * 1.3f);
+        Vector3 roadFocus = new Vector3(cameraLocalPosition.x, busLocalBounds.min.y + height * .30f, front + length * 1.3f);
         Vector3 direction = roadFocus - cameraLocalPosition;
         return direction.sqrMagnitude > .001f
             ? Quaternion.LookRotation(direction.normalized, Vector3.up)

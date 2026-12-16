@@ -634,45 +634,20 @@ public class OSMRouteImporterEditorTool : EditorWindow
         return 1;
     }
 
+    /// <summary>
+    /// Where the route runs: its first and last named stops, "Kencom - Westlands".
+    /// A return run lists its stops the other way round, so it reads
+    /// "Westlands - Kencom" without a "(Return)" tag.
+    /// </summary>
     string GenerateRouteName(RouteDraft d, bool isReturn)
     {
-        string routeRef = string.IsNullOrWhiteSpace(d.routeRef) ? "" : d.routeRef.Trim();
-        string startName = GetMeaningfulStopName(d, fromStart: true);
-        string endName = GetMeaningfulStopName(d, fromStart: false);
-        string viaName = GetIntermediateStopName(d, startName, endName);
-        bool isLoop = IsLoopRoute(d, startName, endName);
-
-        string baseName;
-        if (!string.IsNullOrWhiteSpace(routeRef))
-        {
-            // Keep the human name readable: the prefix belongs at the front of
-            // the finished name, not in front of every route code in it.
-            string label = RouteNaming.NormalizeCode(routeRef);
-            if (label.StartsWith(RouteNaming.CityPrefix + "-", System.StringComparison.Ordinal))
-                label = label.Substring(RouteNaming.CityPrefix.Length + 1);
-            baseName = isLoop
-                ? $"{label} {startName} Loop"
-                : $"{label} {startName} - {endName}";
-        }
-        else if (!string.IsNullOrWhiteSpace(startName) && !string.IsNullOrWhiteSpace(endName))
-        {
-            baseName = isLoop
-                ? $"{startName} Loop"
-                : $"{startName} - {endName}";
-        }
-        else
-        {
-            baseName = d.name;
-        }
-
-        if (!string.IsNullOrWhiteSpace(viaName))
-            baseName += $" via {viaName}";
-
-        baseName = RouteNaming.NormalizeName(baseName);
-
-        return isReturn && !baseName.EndsWith("(Return)")
-            ? $"{baseName} (Return)"
-            : baseName;
+        var names = d?.stops != null
+            ? d.stops.Select(s => s.stop != null ? s.stop.stopName : null).ToList()
+            : new List<string>();
+        string name = RouteNaming.NameFromStops(names);
+        if (string.IsNullOrWhiteSpace(name))
+            name = RouteNaming.NormalizeName(string.IsNullOrWhiteSpace(d?.routeRef) ? d?.name : $"Route {d.routeRef.Trim()}");
+        return name;
     }
 
     string GenerateRouteNumber(RouteDraft d, bool isReturn)
@@ -682,7 +657,7 @@ public class OSMRouteImporterEditorTool : EditorWindow
             : d.routeRef;
         if (isReturn)
             number += "-R";
-        return RouteNaming.NormalizeCode(number);
+        return RouteNaming.NormalizeCode(number, null, ResolveRouteCityCode());
     }
 
     string ResolveRouteCityCode()
@@ -766,49 +741,6 @@ public class OSMRouteImporterEditorTool : EditorWindow
         }
 
         return candidate;
-    }
-
-    string GetIntermediateStopName(RouteDraft d, string startName, string endName)
-    {
-        if (d?.stops == null || d.stops.Count < 3)
-            return "";
-
-        int[] preferredIndices =
-        {
-            d.stops.Count / 2,
-            d.stops.Count / 3,
-            (d.stops.Count * 2) / 3
-        };
-
-        for (int i = 0; i < preferredIndices.Length; i++)
-        {
-            int idx = Mathf.Clamp(preferredIndices[i], 1, d.stops.Count - 2);
-            string name = CleanStopName(d.stops[idx].stop.stopName);
-            if (string.IsNullOrWhiteSpace(name))
-                continue;
-            if (string.Equals(name, startName, System.StringComparison.OrdinalIgnoreCase))
-                continue;
-            if (string.Equals(name, endName, System.StringComparison.OrdinalIgnoreCase))
-                continue;
-            return name;
-        }
-
-        return "";
-    }
-
-    bool IsLoopRoute(RouteDraft d, string startName, string endName)
-    {
-        if (!string.IsNullOrWhiteSpace(startName) &&
-            !string.IsNullOrWhiteSpace(endName) &&
-            string.Equals(startName, endName, System.StringComparison.OrdinalIgnoreCase))
-            return true;
-
-        if (d?.stops == null || d.stops.Count < 3)
-            return false;
-
-        Vector3 start = d.stops[0].snappedWorld;
-        Vector3 end = d.stops[d.stops.Count - 1].snappedWorld;
-        return Vector3.Distance(start, end) <= 350f;
     }
 
     static string CleanStopName(string raw)

@@ -20,6 +20,12 @@ public static class CrowdPerformancePolicy
     public const int MaxCrossingPedestrians = 48;
     /// <summary>Ambient walkers the live city may keep. They are dressed as scenery, not agents.</summary>
     public const int MaxAmbientWalkers = 32;
+    /// <summary>
+    /// People on the footways. Each is one low-poly mesh with one renderer on a
+    /// shared material - a fraction of one imported walker - so the pavement can
+    /// carry a crowd the imported models never could.
+    /// </summary>
+    public const int MaxPavementPeople = 150;
     /// <summary>Visual passenger proxies; a full bus plus the platform still fits.</summary>
     public const int MaxPassengerProxies = 96;
 

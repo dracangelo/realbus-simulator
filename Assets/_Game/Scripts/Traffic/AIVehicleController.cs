@@ -199,6 +199,33 @@ public class AIVehicleController : MonoBehaviour
     public float currentSpeedKmh;
     public bool isYieldingToEmergency;
     public bool isOvertaking;
+
+    /// <summary>Set by the pool on a minibus that drives as a matatu.</summary>
+    public MatatuBehaviour matatu;
+    /// <summary>Indicator: -1 left, 1 right, 0 none. Read by the traffic lamps.</summary>
+    public int TurnSignal { get; private set; }
+    /// <summary>Hazard lamps (a matatu stopped at the kerb).</summary>
+    public bool Hazards { get; private set; }
+    float signalHoldTimer;
+    int heldSignal;
+
+    // Going round a stopped bus or matatu through the oncoming lane.
+    bool passingOncoming;
+    float oncomingShift;
+    float blockedBehindSeconds;
+    float passPrepareTimer;
+    public bool IsPassingOncoming => passingOncoming;
+
+    /// <summary>A kerbside stop: pulling in, standing, then pulling back out.</summary>
+    public enum KerbStopPhase { None, PullingIn, Holding, PullingOut }
+    public KerbStopPhase KerbStop { get; private set; }
+    Vector3 kerbStopPoint;
+    float kerbStopHold;
+    float kerbStopShift;
+    float kerbPullOutTimer;
+    /// <summary>Stopped at the kerb (or about to pull out): traffic behind may go round.</summary>
+    public bool IsKerbStopped => KerbStop == KerbStopPhase.Holding ||
+        (KerbStop == KerbStopPhase.PullingOut && kerbPullOutTimer > 0f);
     /// <summary>True while the controller is actively slowing or holding at a stop.</summary>
     public bool IsBraking { get; private set; }
     /// <summary>Return to the slow/nearside lane after a pass when it is safe. The pass itself is a real lane change, not a temporary sideways offset.</summary>
@@ -206,7 +233,7 @@ public class AIVehicleController : MonoBehaviour
     /// <summary>Grace period after spawning or a tier change before ordinary lane discipline starts.</summary>
     public float laneDisciplineDelaySeconds = 1.5f;
     /// <summary>True while the body is deliberately between lanes (pass, return, kerb yield or stuck recovery).</summary>
-    public bool IsChangingLane => isOvertaking || isYieldingToEmergency ||
+    public bool IsChangingLane => isOvertaking || isYieldingToEmergency || KerbStop != KerbStopPhase.None ||
                                   recoveryLaneTimer > 0f || Mathf.Abs(laneShift) > .05f ||
                                   laneChangeActive;
     public float LateralLaneError { get; private set; }
@@ -378,6 +405,7 @@ public class AIVehicleController : MonoBehaviour
         laneShift = 0f;
         laneShiftTarget = 0f;
         isOvertaking = false;
+        passingOncoming = false;
         returningToCruiseLane = false;
         passTarget = null;
         overtakeLaneIndex = -1;
@@ -521,6 +549,7 @@ public class AIVehicleController : MonoBehaviour
         UpdateDrivingIntent();
         laneShift = StepLaneChange(laneShift, laneShiftTarget,
             laneChangeMetersPerSecond, Time.fixedDeltaTime);
+        UpdateSignals();
 
         Vector3 current = transform.position;
         Vector3 nodeA = roadGraph.GetNodePosition(currentNodeIndex);
@@ -685,6 +714,18 @@ public class AIVehicleController : MonoBehaviour
             return;
         }
 
+        if (KerbStop != KerbStopPhase.None)
+        {
+            UpdateKerbStopIntent(dt);
+            return;
+        }
+
+        if (isOvertaking && passingOncoming)
+        {
+            UpdateOncomingPass(distanceToJunction, dt);
+            return;
+        }
+
         if (isOvertaking)
         {
             overtakeTimer += dt;
@@ -759,6 +800,9 @@ public class AIVehicleController : MonoBehaviour
             }
         }
 
+        if (TryStartOncomingPass(distanceToJunction, dt))
+            return;
+
         if (overtakeCooldown <= 0f && !roadGraph.IsRedSignal(currentNodeIndex, targetNodeIndex) &&
             RealismRules.HasOvertakeRunway(distanceToJunction, currentSpeedKmh))
         {
@@ -822,6 +866,237 @@ public class AIVehicleController : MonoBehaviour
         preferredLaneIndex = TrafficLane.PickLaneForVehicle(roadGraph, currentNodeIndex, targetNodeIndex,
             vehicleType, desiredSpeedFactor, transform.GetHashCode());
         return preferredLaneIndex;
+    }
+
+    // ── Going round a stopped bus ───────────────────────────────────────────
+
+    /// <summary>
+    /// A stopped bus (the player's, at a stop) or a matatu standing at the kerb,
+    /// that is not just the front of a queue. Anything else stopped ahead is
+    /// traffic, and traffic is waited for.
+    /// </summary>
+    static bool IsStoppedObstruction(TrafficParticipant leader)
+    {
+        if (leader == null || leader.SpeedKmh > 3f) return false;
+        bool kind = leader.IsPlayerVehicle || (leader.Ai != null && leader.Ai.enabled && leader.Ai.IsKerbStopped);
+        if (!kind) return false;
+        return !TrafficParticipant.HasVehicleAhead(leader.transform, Mathf.Max(8f, leader.length * .5f + 6f), 1.8f);
+    }
+
+    /// <summary>
+    /// On a two-way road with no second lane in this direction, a driver who has
+    /// sat behind a stopped bus long enough for their temperament goes round it
+    /// through the oncoming lane, once there is a gap in the oncoming traffic that
+    /// they are prepared to take.
+    /// </summary>
+    bool TryStartOncomingPass(float distanceToJunction, float dt)
+    {
+        if (vehicleType == VehicleType.Emergency || currentSpeedKmh > 8f)
+        {
+            if (currentSpeedKmh > 8f) blockedBehindSeconds = 0f;
+            return false;
+        }
+        float halfLane = Mathf.Max(1.5f, vehicleWidth * .5f + .65f);
+        if (!TrafficParticipant.TryFindAhead(transform, 30f, halfLane, out TrafficParticipant leader, out float gap) ||
+            !IsStoppedObstruction(leader))
+        {
+            blockedBehindSeconds = 0f;
+            return false;
+        }
+        blockedBehindSeconds += dt;
+        if (blockedBehindSeconds < DriverBehaviour.PassStoppedPatienceSeconds(driver) || overtakeCooldown > 0f)
+            return false;
+
+        int from = currentNodeIndex, to = targetNodeIndex;
+        if (roadGraph.IsOneWay(from, to) || roadGraph.IsSharedLane(from, to)) return false;
+        // A second lane in this direction is passed in by the ordinary overtake.
+        if (PassingLaneIndex(roadGraph, from, to, laneIndex) >= 0) return false;
+        if (roadGraph.IsRedSignal(from, to) && distanceToJunction < 90f) return false;
+
+        float passLength = DriverBehaviour.PassLengthMeters(gap, leader.length, vehicleLength);
+        if (distanceToJunction < passLength + 8f) return false;
+
+        float shift = DriverBehaviour.OncomingLaneShift(roadGraph.GetLaneOffset(from, to, laneIndex),
+            roadGraph.GetLaneOffset(from, to, 0));
+        if (Mathf.Abs(shift) < (leader.width + vehicleWidth) * .5f + .4f) return false;
+
+        float oncomingMs = roadGraph.GetSpeedLimitKmh(to, from) / 3.6f * .85f;
+        float clearAhead = DriverBehaviour.OncomingClearanceMeters(driver, passLength, 24f / 3.6f, oncomingMs);
+        if (!TrafficParticipant.OncomingLaneClear(transform, shift, clearAhead, 8f, vehicleWidth, leader)) return false;
+
+        passingOncoming = true;
+        oncomingShift = shift;
+        passPrepareTimer = driver.temperament == DriverTemperament.Aggressive ? .4f : 1f;
+        isOvertaking = true;
+        returningToCruiseLane = false;
+        passTarget = leader;
+        overtakeLaneIndex = laneIndex;
+        overtakeTimer = 0f;
+        blockedBehindSeconds = 0f;
+        laneShiftTarget = 0f;
+        return true;
+    }
+
+    void UpdateOncomingPass(float distanceToJunction, float dt)
+    {
+        overtakeTimer += dt;
+        bool targetGone = passTarget == null || !passTarget.isActiveAndEnabled;
+        float along = targetGone ? 0f : Vector3.Dot(transform.forward, passTarget.transform.position - transform.position);
+        float halfLengths = (targetGone ? 0f : passTarget.length * .5f) + vehicleLength * .5f;
+        bool stillBehind = along > halfLengths;
+
+        if (passPrepareTimer > 0f)
+        {
+            // Indicator on, waiting a beat before pulling out. Give up if the bus
+            // moves off or the gap closes meanwhile.
+            passPrepareTimer -= dt;
+            laneShiftTarget = 0f;
+            if (targetGone || passTarget.SpeedKmh > 6f ||
+                !TrafficParticipant.OncomingLaneClear(transform, oncomingShift, 45f, 6f, vehicleWidth, passTarget))
+                EndOncomingPass();
+            return;
+        }
+
+        if (targetGone || along < -(halfLengths + 3f)) { EndOncomingPass(); return; }
+
+        // Not yet alongside: back out if the gap closes or the bus moves off. Once
+        // alongside, committing is safer than cutting back across its nose.
+        bool targetLeaving = !targetGone && passTarget.SpeedKmh > 10f;
+        bool headOn = !TrafficParticipant.OncomingLaneClear(transform, oncomingShift - laneShift, 30f, 0f, vehicleWidth, passTarget);
+        if ((stillBehind && (targetLeaving || headOn)) || overtakeTimer > 16f ||
+            distanceToJunction < Mathf.Max(6f, vehicleLength))
+        {
+            EndOncomingPass();
+            return;
+        }
+        laneShiftTarget = oncomingShift;
+    }
+
+    void EndOncomingPass()
+    {
+        passingOncoming = false;
+        passPrepareTimer = 0f;
+        isOvertaking = false;
+        passTarget = null;
+        overtakeLaneIndex = -1;
+        laneShiftTarget = 0f;
+        overtakeCooldown = Mathf.Max(overtakeCooldown, 3f);
+    }
+
+    // ── Kerbside stops (matatus) ────────────────────────────────────────────
+
+    /// <summary>
+    /// Pulls in to the kerb at a point ahead, stands for a while with the hazards
+    /// on, then signals and pulls back out. Refused when the point is behind, in
+    /// a junction mouth, or the car is busy with something else.
+    /// </summary>
+    public bool RequestKerbStop(Vector3 stopPoint, float holdSeconds)
+    {
+        if (!enabled || KerbStop != KerbStopPhase.None || isOvertaking || isYieldingToEmergency || roadGraph == null ||
+            !roadGraph.IsValidNode(currentNodeIndex) || !roadGraph.IsValidNode(targetNodeIndex))
+            return false;
+        Vector3 offset = stopPoint - transform.position;
+        offset.y = 0f;
+        float ahead = Vector3.Dot(transform.forward, offset);
+        if (ahead < 8f || ahead > 120f) return false;
+        float distanceToJunction = Vector3.Distance(transform.position, roadGraph.GetNodePosition(targetNodeIndex));
+        if (distanceToJunction - ahead < 12f) return false;
+
+        int from = currentNodeIndex, to = targetNodeIndex;
+        int kerbLane = CruiseLaneIndex(roadGraph, from, to);
+        float kerbOffset = roadGraph.GetLaneOffset(from, to, kerbLane);
+        if (Mathf.Abs(kerbOffset) < .05f) return false;
+        float shift = kerbOffset - roadGraph.GetLaneOffset(from, to, laneIndex) + Mathf.Sign(kerbOffset) * .8f;
+        if (Mathf.Abs(shift) > 1.2f && !TrafficParticipant.PassingLaneClear(transform, shift, 14f)) return false;
+
+        kerbStopPoint = stopPoint;
+        kerbStopHold = Mathf.Max(1f, holdSeconds);
+        kerbStopShift = shift;
+        kerbPullOutTimer = 0f;
+        KerbStop = KerbStopPhase.PullingIn;
+        return true;
+    }
+
+    float KerbStopRemainingMeters()
+    {
+        Vector3 offset = kerbStopPoint - transform.position;
+        offset.y = 0f;
+        return Vector3.Dot(transform.forward, offset);
+    }
+
+    void UpdateKerbStopIntent(float dt)
+    {
+        switch (KerbStop)
+        {
+            case KerbStopPhase.PullingIn:
+                laneShiftTarget = kerbStopShift;
+                float remaining = KerbStopRemainingMeters();
+                if (remaining < 2f && currentSpeedKmh < 1f) KerbStop = KerbStopPhase.Holding;
+                else if (remaining < -6f) BeginPullOut(0f);
+                break;
+            case KerbStopPhase.Holding:
+                laneShiftTarget = kerbStopShift;
+                kerbStopHold -= dt;
+                if (kerbStopHold <= 0f) BeginPullOut(1.2f);
+                break;
+            case KerbStopPhase.PullingOut:
+                if (kerbPullOutTimer > 0f)
+                {
+                    // Indicator on toward the road. A matatu only looks a short way
+                    // back before it goes: it cuts in rather than waits for a gap.
+                    laneShiftTarget = kerbStopShift;
+                    kerbPullOutTimer -= dt;
+                    if (kerbPullOutTimer <= 0f && !TrafficParticipant.PassingLaneClear(transform, -laneShift, 7f))
+                        kerbPullOutTimer = .3f;
+                    break;
+                }
+                laneShiftTarget = 0f;
+                if (Mathf.Abs(laneShift) < .1f) KerbStop = KerbStopPhase.None;
+                break;
+        }
+    }
+
+    void BeginPullOut(float signalSeconds)
+    {
+        KerbStop = KerbStopPhase.PullingOut;
+        kerbPullOutTimer = signalSeconds;
+        if (matatu != null) matatu.OnPullingOut();
+    }
+
+    void CancelKerbStop()
+    {
+        KerbStop = KerbStopPhase.None;
+        kerbPullOutTimer = 0f;
+        laneShiftTarget = 0f;
+    }
+
+    // ── Indicators ──────────────────────────────────────────────────────────
+
+    void UpdateSignals()
+    {
+        Hazards = KerbStop == KerbStopPhase.Holding;
+        int signal;
+        if (KerbStop == KerbStopPhase.PullingOut && kerbPullOutTimer > 0f)
+            signal = laneShift > 0f ? -1 : 1;
+        else if (passingOncoming && passPrepareTimer > 0f)
+            signal = oncomingShift > 0f ? 1 : -1;
+        else
+        {
+            float turn = 0f, toJunction = float.MaxValue;
+            if (roadGraph.IsValidNode(targetNodeIndex) && roadGraph.IsValidNode(plannedNextNodeIndex))
+            {
+                Vector3 junction = roadGraph.GetNodePosition(targetNodeIndex);
+                turn = DriverBehaviour.SignedTurnAngle(junction - roadGraph.GetNodePosition(currentNodeIndex),
+                    roadGraph.GetNodePosition(plannedNextNodeIndex) - junction);
+                toJunction = Vector3.Distance(transform.position, junction);
+            }
+            signal = DriverBehaviour.SignalFor(laneShiftTarget - laneShift, turn, toJunction, currentSpeedKmh);
+        }
+
+        // Hold a signal briefly after the move, so a quick lane change still blinks.
+        if (signal != 0) { heldSignal = signal; signalHoldTimer = .8f; }
+        else if (signalHoldTimer > 0f) { signalHoldTimer -= Time.fixedDeltaTime; signal = heldSignal; }
+        TurnSignal = signal;
     }
 
     void StartOvertake(TrafficParticipant leader, int passLane)
@@ -934,6 +1209,9 @@ public class AIVehicleController : MonoBehaviour
         }
 
         junctionTurnGraceTimer = 2.0f;
+        // Both are measured against the link they started on.
+        if (passingOncoming) EndOncomingPass();
+        if (KerbStop != KerbStopPhase.None) CancelKerbStop();
         if (!isOvertaking && !isYieldingToEmergency && recoveryLaneTimer <= 0f)
             laneShiftTarget = 0f;
     }
@@ -943,8 +1221,9 @@ public class AIVehicleController : MonoBehaviour
         float moved = Vector3.Distance(transform.position, lastProgressPosition);
         lastProgressPosition = transform.position;
         recoveryLaneTimer = Mathf.Max(0f, recoveryLaneTimer - Time.fixedDeltaTime);
-        if (recoveryLaneTimer <= 0f && !isOvertaking && !isYieldingToEmergency) laneShiftTarget = 0f;
+        if (recoveryLaneTimer <= 0f && !isOvertaking && !isYieldingToEmergency && KerbStop == KerbStopPhase.None) laneShiftTarget = 0f;
         bool legitimateStop = isYieldingToEmergency || holdingForSignal || launchDelayTimer > 0f || mergeYielding ||
+            KerbStop != KerbStopPhase.None || blockedBehindSeconds > 0f ||
             roadGraph.IsRedSignal(currentNodeIndex, targetNodeIndex) || TrafficParticipant.HasVehicleAhead(transform, safeFollowingDistance + 2f);
         if (moved > 0.04f || currentSpeedKmh > 2f || legitimateStop) { stuckSeconds = 0f; return; }
         stuckSeconds += Time.fixedDeltaTime;
@@ -985,6 +1264,14 @@ public class AIVehicleController : MonoBehaviour
         mergeYielding = mergeRefusing = false;
         signalWaitSeconds = 0f;
         stuckBehindBusSeconds = 0f;
+        passingOncoming = false;
+        blockedBehindSeconds = 0f;
+        passPrepareTimer = 0f;
+        KerbStop = KerbStopPhase.None;
+        kerbPullOutTimer = 0f;
+        TurnSignal = 0;
+        Hazards = false;
+        signalHoldTimer = 0f;
     }
 
     /// <summary>
@@ -1023,7 +1310,8 @@ public class AIVehicleController : MonoBehaviour
     {
         if (currentSpeedKmh > 1f) { launchDelayTimer = -1f; return targetKmh; }
         if (targetKmh <= 1f) { launchDelayTimer = -1f; return targetKmh; }
-        if (launchDelayTimer < 0f) launchDelayTimer = Mathf.Max(0f, driver.launchReactionSeconds);
+        if (launchDelayTimer < 0f)
+            launchDelayTimer = Mathf.Max(0f, driver.launchReactionSeconds) * RushHour.LaunchReactionScale(RushHour.Volume);
         launchDelayTimer -= Time.fixedDeltaTime;
         return launchDelayTimer > 0f ? 0f : targetKmh;
     }
@@ -1117,10 +1405,12 @@ public class AIVehicleController : MonoBehaviour
         {
             case VehicleType.Truck: typeFactor = 0.8f; break;
             case VehicleType.Motorcycle: typeFactor = 1f; break;
-            case VehicleType.Bus: typeFactor = 0.75f; break;
+            case VehicleType.Bus: typeFactor = matatu != null ? 0.95f : 0.75f; break;
             case VehicleType.Emergency: typeFactor = 1.25f; break;
             default: typeFactor = 1f; break;
         }
+        // The peak crawl. Emergency vehicles push through it.
+        if (vehicleType != VehicleType.Emergency) typeFactor *= RushHour.SpeedFactor(RushHour.Volume);
 
         // Section 3.4: grade-adjusted AI speed. Vehicles slow on uphill grades and
         // may pick up a little on downhills, bounded so they never exceed the limit.
@@ -1176,6 +1466,11 @@ public class AIVehicleController : MonoBehaviour
         }
 
         result = ApplyBusMergeResponse(result);
+
+        if (KerbStop == KerbStopPhase.PullingIn)
+            result = Mathf.Min(result, RealismRules.StoppingSpeedKmh(Mathf.Max(0f, KerbStopRemainingMeters()), .5f, maxBrake * .45f));
+        else if (KerbStop == KerbStopPhase.Holding || (KerbStop == KerbStopPhase.PullingOut && kerbPullOutTimer > 0f))
+            result = 0f;
 
         // Never enter a junction whose far side has no room for this body. Stopping
         // across the junction blocks the cross street, and a queue that spills round

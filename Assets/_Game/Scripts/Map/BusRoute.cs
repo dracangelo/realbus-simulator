@@ -5,7 +5,7 @@ public class BusRoute : ScriptableObject
 {
     [Header("Route Info")]
     public string routeNumber = "NBO-1";
-    public string routeName = "NBO CBD - Westlands";
+    public string routeName = "CBD - Westlands";
     [Tooltip("Shown on the destination sign. Empty: taken from the route name, then the last stop.")]
     public string destinationName = "";
     public float baseFare = 50f; // KES
@@ -52,15 +52,14 @@ public class BusRoute : ScriptableObject
         return stops != null ? stops.Length : 0;
     }
 
-    /// <summary>The route number with exactly one NBO prefix, safe to print in any UI.</summary>
+    /// <summary>The route number in its city's namespace ("NBO-8", "BER-12"), safe to print in any UI.</summary>
     public string DisplayCode => RouteNaming.DisplayCode(this);
 
     public void EnsureRuntimeData()
     {
         // Routes can arrive from a downloaded OSM pack, an older asset, or a
         // hand-authored test fixture. Normalising here means every consumer -
-        // menu, HUD, save file - sees the same NBO name without each one having
-        // to remember to add the prefix.
+        // menu, HUD, save file - sees the same start-to-end name and city code.
         RouteNaming.Apply(this);
 
         if ((stops == null || stops.Length == 0) && busStops != null && busStops.Length > 0)

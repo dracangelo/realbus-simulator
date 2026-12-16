@@ -15,7 +15,14 @@ public class MissionDrivingMonitor : MonoBehaviour
     {
         if (bus == null || MissionManager.Instance == null || !MissionManager.Instance.routeActive)
         { speedingSeconds = 0f; return; }
-        if (ExtendedTrafficViolationSystem.Instance != null) return;
+        // The violation system knows the road under the bus; its limit is the one
+        // the speed limiter and the fine agree on.
+        if (ExtendedTrafficViolationSystem.Instance != null)
+        {
+            speedLimit = ExtendedTrafficViolationSystem.Instance.CurrentSpeedLimitKmh;
+            speedingSeconds = 0f;
+            return;
+        }
         if (roadGraph != null && Time.time >= nextRoadSample)
         {
             nextRoadSample = Time.time + 0.5f;

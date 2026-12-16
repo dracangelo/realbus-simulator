@@ -15,7 +15,8 @@ using Object = UnityEngine.Object;
 /// not pre-wired, because the downloaded models were still inside .zip files and
 /// nothing imported them: every Resources path under
 /// <c>Assets/_Game/Resources/BussimAssets/aitraffic</c> resolved to nothing. This
-/// tool reads the extracted sources under <c>Assets/unity models/traffic</c>,
+/// tool reads the extracted sources under <c>Assets/unity models/traffic</c> and
+/// <c>Assets/unity models/cars</c>,
 /// strips what must not reach a running scene (cameras, lights, audio, colliders,
 /// rigidbodies), turns the model onto +Z, scales it to its class length, drops it
 /// onto the road, converts its materials for the active render pipeline, and saves
@@ -28,7 +29,11 @@ using Object = UnityEngine.Object;
 /// </summary>
 public static class TrafficModelImporter
 {
-    const string SourceRoot = "Assets/unity models/traffic";
+    static readonly string[] SourceRoots =
+    {
+        "Assets/unity models/traffic",
+        "Assets/unity models/cars",
+    };
     const string Output = "Assets/_Game/Resources/TrafficGenerated";
     const string MaterialFolder = Output + "/Materials";
     const string CatalogPath = "Assets/_Game/Resources/TrafficCatalog.asset";
@@ -42,8 +47,7 @@ public static class TrafficModelImporter
         EditorApplication.delayCall += () =>
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode) return;
-            if (File.Exists(CatalogPath) || !Directory.Exists(SourceRoot)) return;
-            Build();
+            if (NeedsBuild()) Build();
         };
     }
 
@@ -65,7 +69,7 @@ public static class TrafficModelImporter
         List<string> sources = FindSourceModels();
         if (sources.Count == 0)
         {
-            Debug.LogWarning($"[Traffic] No vehicle FBX under '{SourceRoot}'. Extract the downloaded packs there and run this tool again.");
+            Debug.LogWarning($"[Traffic] No vehicle FBX under '{string.Join("' or '", SourceRoots)}'. Extract the downloaded packs there and run this tool again.");
             return;
         }
 
@@ -97,21 +101,50 @@ public static class TrafficModelImporter
         catalog.entries = entries.ToArray();
         EditorUtility.SetDirty(catalog);
         AssetDatabase.SaveAssets();
+        // NeedsBuild compares source times with this file. An unchanged catalog may
+        // not be rewritten, and then every script reload would rebuild the pool.
+        File.SetLastWriteTimeUtc(CatalogPath, DateTime.UtcNow);
 
         int totalTris = 0;
         foreach (var entry in entries) if (entry != null) totalTris += entry.triangles;
         Debug.Log($"[Traffic] Prepared {entries.Count} traffic models from {sources.Count} FBX sources ({totalTris} triangles total). Sources were not modified.");
     }
 
-    static List<string> FindSourceModels()
+    /// <summary>
+    /// A build is due when there is no catalog yet, or when a vehicle download is
+    /// newer than the catalog: a car dropped into a source folder used to wait for
+    /// someone to find the menu item, because the catalog only had to exist once.
+    /// </summary>
+    static bool NeedsBuild()
+    {
+        List<string> sources = FindSourceModels(logSkips: false);
+        if (sources.Count == 0) return false;
+        if (!File.Exists(CatalogPath)) return true;
+        DateTime builtAt = File.GetLastWriteTimeUtc(CatalogPath);
+        foreach (string path in sources)
+            if (File.GetLastWriteTimeUtc(path) > builtAt) return true;
+        return false;
+    }
+
+    static List<string> FindSourceModels(bool logSkips = true)
     {
         var paths = new List<string>();
-        if (!Directory.Exists(SourceRoot)) return paths;
-
-        foreach (string path in Directory.GetFiles(SourceRoot, "*", SearchOption.AllDirectories))
-            if (Path.GetExtension(path).Equals(".fbx", StringComparison.OrdinalIgnoreCase) ||
-                Path.GetExtension(path).Equals(".obj", StringComparison.OrdinalIgnoreCase))
+        foreach (string root in SourceRoots)
+        {
+            if (!Directory.Exists(root)) continue;
+            foreach (string path in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
+            {
+                string extension = Path.GetExtension(path);
+                if (!extension.Equals(".fbx", StringComparison.OrdinalIgnoreCase) &&
+                    !extension.Equals(".obj", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!TrafficModelRules.IsDrivableTrafficModel(Path.GetFileNameWithoutExtension(path)))
+                {
+                    if (logSkips) Debug.Log($"[Traffic] Left '{path}' out of traffic: an exploded view or a wreck cannot drive.");
+                    continue;
+                }
                 paths.Add(path.Replace('\\', '/'));
+            }
+        }
         paths.Sort(StringComparer.Ordinal);
         return paths;
     }

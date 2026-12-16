@@ -54,10 +54,13 @@ public static class OverpassQueryBuilder
         int timeoutSeconds = DefaultTimeoutSeconds)
     {
         string bbox = FormatBbox(minLat, minLon, maxLat, maxLon);
+        // Turn restriction relations come with the roads: the violation system
+        // needs them to tell a legal turn from a banned one.
         return Header(timeoutSeconds) +
-               "way[highway~\"motorway|trunk|primary|secondary|tertiary|" +
+               "(way[highway~\"motorway|trunk|primary|secondary|tertiary|" +
                "residential|unclassified|service\"]" +
                $"({bbox});" +
+               $"relation[type=restriction]({bbox}););" +
                "out geom;";
     }
 

@@ -200,9 +200,8 @@ public class CinematicLoadingCard : MonoBehaviour
         EnsureBuilt();
         if (routeText == null) return;
 
-        string destination = routeName ?? string.Empty;
-        if (destination.StartsWith(RouteNaming.CityPrefix + " ", System.StringComparison.OrdinalIgnoreCase))
-            destination = destination.Substring(RouteNaming.CityPrefix.Length + 1);
+        // Older saves and assets carry an "NBO " stamp on the name; the code already says the city.
+        string destination = string.IsNullOrWhiteSpace(routeName) ? string.Empty : RouteNaming.NormalizeName(routeName);
 
         code = string.IsNullOrWhiteSpace(code) ? string.Empty : code.Trim();
         destination = destination.Trim().ToUpperInvariant();

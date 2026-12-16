@@ -9,7 +9,8 @@ using UnityEngine;
 public static class VehicleBodyFrame
 {
     /// <summary>Names of parts this game adds to a bus. They are not the body.</summary>
-    static readonly string[] GeneratedPartPrefixes = { "BrakeTailLamp_", "ReverseLamp_", "Headlamp", "Wiper", "IndicatorLamp_", "Dash_" };
+    static readonly string[] GeneratedPartPrefixes = { "BrakeTailLamp_", "ReverseLamp_", "Headlamp", "Wiper", "IndicatorLamp_", "Dash_",
+                                                              "MirrorHead_", "MirrorArm_", "MirrorStem_", "MirrorGlass_" };
 
     /// <summary>Bounds of the model's renderers in <paramref name="root"/>'s local space.</summary>
     public static Bounds LocalVisualBounds(Transform root)

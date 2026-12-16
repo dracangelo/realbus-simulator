@@ -19,6 +19,12 @@ public class FuelSystem : MonoBehaviour
     public float motorwayBaseLPer100Km = 28f;
     public float motorwaySpeedThresholdKmh = 62f;
     public float optimalCruiseRpm = 1350f;
+    [Tooltip("Burn with the engine idling, per hour: a 12 m diesel city bus idles at about 2.5 L/h. Auxiliaries (A/C) add to it.")]
+    public float idlePerHour = DieselIdleLitresPerHour;
+
+    public const float DieselIdleLitresPerHour = 2.6f;
+    /// <summary>An electric bus has no idle burn; this is the draw of its lights, doors and controls, kWh per hour.</summary>
+    public const float ElectricAuxiliaryKwhPerHour = 1.8f;
 
     [Header("Economy")]
     public float dieselPricePerLitreKES = 180f;
@@ -63,6 +69,7 @@ public class FuelSystem : MonoBehaviour
         optimalCruiseRpm = Mathf.Max(1f, spec.optimalCruiseRpm);
         dieselPricePerLitreKES = Mathf.Max(0f, spec.unitPriceKES);
         energyUnitLabel = string.IsNullOrWhiteSpace(spec.energyUnitLabel) ? "L" : spec.energyUnitLabel;
+        idlePerHour = energyUnitLabel == "L" ? DieselIdleLitresPerHour : ElectricAuxiliaryKwhPerHour;
         currentFuelLitres = Mathf.Clamp(preservedPercent * tankCapacityLitres, 0f, tankCapacityLitres);
         PersistFuelUsage(0f);
         SyncSessionFuelDisplay();
@@ -74,23 +81,25 @@ public class FuelSystem : MonoBehaviour
             return;
 
         busController.FuelDepleted = currentFuelLitres <= 0f;
-        float distanceKm = (busController.currentSpeedKmh / 3600f) * Time.fixedDeltaTime;
-        if (distanceKm <= 0f)
+        if (currentFuelLitres <= 0f)
         {
             SyncSessionFuelDisplay();
             return;
         }
+        float distanceKm = Mathf.Max(0f, busController.currentSpeedKmh / 3600f) * Time.fixedDeltaTime;
 
         float baseLPer100Km = busController.currentSpeedKmh >= motorwaySpeedThresholdKmh
             ? motorwayBaseLPer100Km
             : cityBaseLPer100Km;
-
         float loadFactor = GetLoadFactor();
         float rpmEfficiencyFactor = GetRpmEfficiencyFactor();
         float roadGradientFactor = GetRoadGradientFactor();
-
-        lastConsumptionLPer100Km = baseLPer100Km * loadFactor * rpmEfficiencyFactor * roadGradientFactor * Mathf.Max(1f, auxiliaryLoadFactor);
-        float fuelUsed = Mathf.Min(currentFuelLitres, (lastConsumptionLPer100Km / 100f) * distanceKm);
+        float auxiliary = Mathf.Max(1f, auxiliaryLoadFactor);
+        lastConsumptionLPer100Km = distanceKm > 0f
+            ? baseLPer100Km * loadFactor * rpmEfficiencyFactor * roadGradientFactor * auxiliary
+            : 0f;
+        float fuelUsed = Mathf.Min(currentFuelLitres,
+            FuelForStep(distanceKm, lastConsumptionLPer100Km, idlePerHour * auxiliary, Time.fixedDeltaTime));
 
         TotalConsumedLitres += Mathf.Min(currentFuelLitres, fuelUsed);
         currentFuelLitres = Mathf.Max(0f, currentFuelLitres - fuelUsed);
@@ -100,6 +109,18 @@ public class FuelSystem : MonoBehaviour
 
         if (currentFuelLitres <= 0f)
             busController.throttleInput = 0f;
+    }
+
+    /// <summary>
+    /// Fuel for one step: the distance burn, but never less than the idle burn. A
+    /// bus waiting at a stop, crawling in a jam or idling with the A/C on still
+    /// uses fuel; at speed the distance burn is far above the idle floor.
+    /// </summary>
+    public static float FuelForStep(float distanceKm, float litresPer100Km, float idlePerHour, float deltaSeconds)
+    {
+        float moving = Mathf.Max(0f, litresPer100Km) / 100f * Mathf.Max(0f, distanceKm);
+        float idle = Mathf.Max(0f, idlePerHour) * Mathf.Max(0f, deltaSeconds) / 3600f;
+        return Mathf.Max(moving, idle);
     }
 
     public float GetLoadFactor()

@@ -1,0 +1,32 @@
+{
+    "entries": [
+        {
+            "texture": "cloud_layers_4k",
+            "kind": "Clouds",
+            "exposure": 2.06,
+            "sunU": 0.881,
+            "note": "Midday cumulus over blue sky, sun at 58 degrees. Lower half is a field with trees on the horizon, hidden by the horizon fade. Upper-hemisphere median 0.267."
+        },
+        {
+            "texture": "kloofendal_overcast_puresky_1k",
+            "kind": "Overcast",
+            "exposure": 0.67,
+            "sunU": 0.587,
+            "note": "Bright, even overcast; sunU is its brightest patch. Upper-hemisphere median 1.05."
+        },
+        {
+            "texture": "overcast_soil_puresky_1k",
+            "kind": "Storm",
+            "exposure": 0.30,
+            "sunU": 0.466,
+            "note": "Heavy, dark rain cloud; sunU is its brightest patch. Upper-hemisphere median 1.49."
+        },
+        {
+            "texture": "citrus_orchard_road_puresky_1k",
+            "kind": "Twilight",
+            "exposure": 0.59,
+            "sunU": 0.580,
+            "note": "Low sun at 3 degrees under scattered cloud, for dawn and dusk. Upper-hemisphere median 1.02."
+        }
+    ]
+}

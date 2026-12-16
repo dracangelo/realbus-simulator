@@ -207,6 +207,7 @@ public class SceneBootstrap : MonoBehaviour
         EnsureRoadSurfaceRuntime(missionManager.busController);
         EnsureBuildingSystems();
         EnsureOsmCityPopulation();
+        EnsureStreetLife();
         EnsurePoiVisualizer();
         EnsureTrafficViolationSystem();
         EnsureDynamicEventSystem();
@@ -603,7 +604,7 @@ public class SceneBootstrap : MonoBehaviour
             {
                 new AIBusScheduleSpawner.ScheduledAIBusRoute
                 {
-                    routeName = "NBO Ambient Service",
+                    routeName = "Ambient Service",
                     graph = graph,
                     useRandomGeneratedNodes = true,
                     randomNodeCount = 10,
@@ -808,7 +809,7 @@ public class SceneBootstrap : MonoBehaviour
         runtimeRoute.baseFare = route != null ? route.baseFare : 50f;
         runtimeRoute.difficulty = route != null ? route.difficulty : 3;
         runtimeRoute.stops = parsedStops;
-        RouteNaming.Apply(runtimeRoute);
+        RouteNaming.Apply(runtimeRoute, city.cityCode);
         runtimeRoute.EnsureRuntimeData();
 
         Debug.Log($"SceneBootstrap: Built runtime fallback route '{runtimeRoute.routeName}' from {parsedStops.Length} downloaded OSM stops.");
@@ -959,9 +960,9 @@ public class SceneBootstrap : MonoBehaviour
         var infill = builder.GetComponent<ProceduralBuildingFill>();
         if (infill == null)
             infill = builder.gameObject.AddComponent<ProceduralBuildingFill>();
-        infill.loadRadius = Mathf.Max(infill.loadRadius, 560f);
-        infill.unloadRadius = Mathf.Max(infill.unloadRadius, 760f);
-        infill.maxBuildings = Mathf.Max(infill.maxBuildings, 3200);
+        infill.loadRadius = Mathf.Max(infill.loadRadius, StreetscapePolicy.InfillLoadRadius);
+        infill.unloadRadius = Mathf.Max(infill.unloadRadius, StreetscapePolicy.InfillUnloadRadius);
+        infill.maxBuildings = Mathf.Max(infill.maxBuildings, StreetscapePolicy.InfillBuildingBudget);
         infill.maxBuildingsPerFrame = Mathf.Max(infill.maxBuildingsPerFrame, 40);
         infill.rowsPerSide = Mathf.Max(infill.rowsPerSide, 7);
         infill.maxImportedBuildings = Mathf.Max(infill.maxImportedBuildings, 240);
@@ -995,6 +996,20 @@ public class SceneBootstrap : MonoBehaviour
 
         populator.populateOnStart = true;
         populator.logSpawns = true;
+    }
+
+    /// <summary>
+    /// The pavement crowd and the cars parked along side streets. Both stand on the
+    /// verges the infill now leaves in front of the buildings.
+    /// </summary>
+    void EnsureStreetLife()
+    {
+        if (!autoPopulateCityFromOsm || suppressBuildingsForCurrentPhase)
+            return;
+        if (FindAnyObjectByType<PavementCrowd>() == null)
+            new GameObject("Pavement Crowd").AddComponent<PavementCrowd>();
+        if (FindAnyObjectByType<KerbsideParking>() == null)
+            new GameObject("Kerbside Parking").AddComponent<KerbsideParking>();
     }
 
     void EnsurePoiVisualizer()

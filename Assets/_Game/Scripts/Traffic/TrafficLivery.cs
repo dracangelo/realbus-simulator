@@ -48,9 +48,13 @@ public static class TrafficLivery
     public static bool Apply(GameObject vehicle, string model, int slot)
     {
         if (vehicle == null) return false;
+        return ApplyPaint(vehicle, PaintFor(model, slot), 0.42f + 0.22f * Hash01(model, slot, 17));
+    }
 
-        Color paint = PaintFor(model, slot);
-        float gloss = 0.42f + 0.22f * Hash01(model, slot, 17);
+    /// <summary>Paints every body slot of a vehicle one colour (matatu liveries use this).</summary>
+    public static bool ApplyPaint(GameObject vehicle, Color paint, float gloss)
+    {
+        if (vehicle == null) return false;
         bool painted = false;
 
         Renderer[] renderers = vehicle.GetComponentsInChildren<Renderer>(true);

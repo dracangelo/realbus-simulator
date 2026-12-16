@@ -625,7 +625,7 @@ public class Phase7MenuController : MonoBehaviour
         CreateStyledButton(panel, "OFFLINE MAP", new Vector2(-310f, 150f), new Vector2(270f, 64f), DownloadOfflineMap, UITheme.TransitCard, UITheme.BusAmber, null, null, "btn.offlineMap");
         CreateStyledButton(panel, "WORLD DATA", new Vector2(0f, 150f), new Vector2(270f, 64f), () => DownloadContent(CityContentDownloadKind.World), UITheme.TransitCard, UITheme.TextPrimary, null, null, "btn.worldData");
         CreateStyledButton(panel, "ALL ROUTES", new Vector2(310f, 150f), new Vector2(270f, 64f), () => DownloadContent(CityContentDownloadKind.Routes), UITheme.TransitCard, UITheme.TextPrimary, null, null, "btn.allRoutes");
-        CreateStyledButton(panel, "★ FAVOURITE", new Vector2(-180f, 80f), new Vector2(250f, 54f), ToggleFavouriteCity, UITheme.TransitCard, UITheme.Accent, null, null, "btn.favourite");
+        CreateStyledButton(panel, "FAVOURITE", new Vector2(-180f, 80f), new Vector2(250f, 54f), ToggleFavouriteCity, UITheme.TransitCard, UITheme.Accent, null, null, "btn.favourite");
         CreateStyledButton(panel, "COMPLETE CITY", new Vector2(180f, 80f), new Vector2(250f, 54f), DownloadCompleteCity, UITheme.TransitLedGreen, UITheme.Background, null, null, "btn.completeCity");
 
         CreateText(panel, "Complete City downloads the map, world and routes without extra steps.\nBuilt-in data is used automatically when a request cannot reach the network.", 18f,
@@ -832,7 +832,7 @@ public class Phase7MenuController : MonoBehaviour
         bool hasWorld = RuntimeCityContentStore.IsAvailable(city, "buildings.json") ||
                         RuntimeCityContentStore.IsAvailable(city, "buildings.xml");
         bool hasRoutes = RuntimeCityContentStore.HasRouteData(city);
-        string files = $"{(PlayerCityLibrary.IsFavourite(city) ? "★ FAVOURITE" : "☆ NOT FAVOURITE")}   " +
+        string files = $"{(PlayerCityLibrary.IsFavourite(city) ? "FAVOURITE" : "NOT FAVOURITE")}   " +
             $"{(mapStatus != null && mapStatus.cached > 0 ? "MAP ✓" : "MAP —")}   " +
             $"{(hasWorld ? "WORLD ✓" : "WORLD —")}   " +
             $"{(hasRoutes ? "ROUTES ✓" : "ROUTES —")}";

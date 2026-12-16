@@ -61,6 +61,7 @@ public class CockpitInteractionPanel : MonoBehaviour
         if (bus == null || !bus.isActiveAndEnabled) return;
         BusControls.For(bus);
         if (bus.GetComponent<CockpitDashboard>() == null) bus.gameObject.AddComponent<CockpitDashboard>();
+        if (bus.GetComponent<BusMirrorSystem>() == null) bus.gameObject.AddComponent<BusMirrorSystem>();
         bound = bus;
     }
 }

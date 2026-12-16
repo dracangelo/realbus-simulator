@@ -27,6 +27,9 @@ public static class BusStopPlatformRegistry
 
     public static int Count => anchors.Count;
 
+    /// <summary>Every registered waiting area, for street dressing that must keep clear of stops.</summary>
+    public static IEnumerable<Anchor> All => anchors.Values;
+
     public static void Clear()
     {
         anchors.Clear();

@@ -143,7 +143,7 @@ public static class Localization
         { "btn.vehiclePacks",     L("VEHICLE PACKS", "MIFUKO YA MAGARI", "PACKS DE VÉHICULES", "FAHRZEUGPAKETE", "PAQUETES DE VEHÍCULOS") },
         { "btn.downloadInstall",  L("DOWNLOAD & INSTALL PACK", "PAKUA NA SAKINISHA KIFURUSHI", "TÉLÉCHARGER ET INSTALLER", "LADEN & INSTALLIEREN", "DESCARGAR E INSTALAR") },
         { "btn.removePacks",      L("REMOVE PACKS", "ONDOA MIFUKO", "SUPPRIMER LES PACKS", "PAKETE ENTFERNEN", "ELIMINAR PAQUETES") },
-        { "btn.favourite",        L("★ FAVOURITE", "★ KIPENZI", "★ FAVORI", "★ FAVORIT", "★ FAVORITO") },
+        { "btn.favourite",        L("FAVOURITE", "KIPENZI", "FAVORI", "FAVORIT", "FAVORITO") },
         { "btn.completeCity",     L("COMPLETE CITY", "MJII MZIMA", "VILLE COMPLÈTE", "KOMPLETTE STADT", "CIUDAD COMPLETA") },
         { "btn.driveChallenge",   L("⯈ DRIVE CHALLENGE", "⯈ ENDESHA CHANGAMOTO", "⯈ RELEVER LE DÉFI", "⯈ HERAUSFORDERUNG FAHREN", "⯈ AFRONTAR DESAFÍO") },
         { "btn.overtureDocs",     L("OVERTURE DATA DOCS", "NYARAKA ZA DATA ZA OVERTURE", "DOCS DONNÉES OVERTURE", "OVERTURE DATEN-DOKS", "DOCS DE DATOS OVERTURE") },

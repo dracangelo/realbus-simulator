@@ -440,6 +440,13 @@ public class RoadGraph
         };
     }
 
+    /// <summary>The speed limit the graph stores for a way's edges: its maxspeed tag, or the default for its road type.</summary>
+    public static float SpeedLimitKmh(OSMWay way)
+    {
+        if (way == null) return 50f;
+        return ParseSpeedLimit(way.tags, ParseRoadType(way.tags));
+    }
+
     static float ParseSpeedLimit(Dictionary<string, string> tags, RoadType type)
     {
         if (tags != null && tags.TryGetValue("maxspeed", out var ms) && !string.IsNullOrEmpty(ms))

@@ -13,6 +13,33 @@ MonoBehaviour:
   m_Name: TrafficCatalog
   m_EditorClassIdentifier: GameScripts::TrafficCatalog
   entries:
+  - prefab: {fileID: 5615320013966348860, guid: 89d0d72f5949fb132815624d890b4ef9, type: 3}
+    vehicleType: 0
+    displayName: Nissan_350Z
+    lengthMeters: 4.5
+    bounds:
+      m_Center: {x: 0, y: 0.691651, z: 0}
+      m_Extent: {x: 0.9233564, y: 0.691651, z: 2.25}
+    triangles: 27476
+    weight: 0.3275586
+  - prefab: {fileID: 3915945778175099128, guid: 7e82811592ca687419eb0bdaec6b912a, type: 3}
+    vehicleType: 0
+    displayName: Range Rover Sports 2018 (.FBX)
+    lengthMeters: 4.5000005
+    bounds:
+      m_Center: {x: -0.00000011920929, y: 0.83500934, z: 0}
+      m_Extent: {x: 1.0035259, y: 0.83500934, z: 2.2500002}
+    triangles: 523384
+    weight: 0.05
+  - prefab: {fileID: 733656833470117784, guid: e8e7b902ba744a9569d7caed30a371bd, type: 3}
+    vehicleType: 0
+    displayName: Suv_4x4
+    lengthMeters: 4.5000005
+    bounds:
+      m_Center: {x: -0.00000011920929, y: 0.84658027, z: 0}
+      m_Extent: {x: 1.0095308, y: 0.84658045, z: 2.2500002}
+    triangles: 7913
+    weight: 1
   - prefab: {fileID: 7631496492060158392, guid: 49a265c0243e94f21ab5e0da2c1ce8e1, type: 3}
     vehicleType: 0
     displayName: Car2

@@ -161,6 +161,12 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
     readonly HashSet<Vector2Int> mappedOccupancy = new HashSet<Vector2Int>();
     readonly Dictionary<Vector2Int, List<List<Vector3>>> mappedPolygons = new Dictionary<Vector2Int, List<List<Vector3>>>();
     readonly Dictionary<GameObject, List<Vector3>> syntheticPolygons = new Dictionary<GameObject, List<Vector3>>();
+    /// <summary>
+    /// Infill footprints by occupancy cell. A placement test near the bus used to walk
+    /// every infill polygon in the city - several thousand of them - for every tree,
+    /// walker and parked car it considered, which is what kept the street dressing thin.
+    /// </summary>
+    readonly Dictionary<Vector2Int, List<GameObject>> syntheticCells = new Dictionary<Vector2Int, List<GameObject>>();
     // Imported prefabs reference meshes owned by the source FBX. They must never
     // go down the synthetic-building release path, which destroys the mesh.
     readonly HashSet<GameObject> importedBuildings = new HashSet<GameObject>();
@@ -265,6 +271,7 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
         mappedOccupancy.Clear();
         mappedPolygons.Clear();
         syntheticPolygons.Clear();
+        syntheticCells.Clear();
         importedBuildings.Clear();
         mappedImportedCosts.Clear();
         importedMappedCount = 0;
@@ -979,9 +986,55 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
             if (mappedPolygons.TryGetValue(new Vector2Int(x, z), out var polygons))
                 foreach (var polygon in polygons)
                     if (LiveCityStreamer.OverlapsPolygon(center, radius, polygon)) return true;
-        foreach (var polygon in syntheticPolygons.Values)
-            if (LiveCityStreamer.OverlapsPolygon(center, radius, polygon)) return true;
+        for (int x = Mathf.FloorToInt((center.x - radius) / OccupancyCellSize); x <= Mathf.FloorToInt((center.x + radius) / OccupancyCellSize); x++)
+        for (int z = Mathf.FloorToInt((center.z - radius) / OccupancyCellSize); z <= Mathf.FloorToInt((center.z + radius) / OccupancyCellSize); z++)
+            if (syntheticCells.TryGetValue(new Vector2Int(x, z), out var buildings))
+                foreach (var building in buildings)
+                    if (syntheticPolygons.TryGetValue(building, out var polygon) && LiveCityStreamer.OverlapsPolygon(center, radius, polygon)) return true;
         return false;
+    }
+
+    /// <summary>Records an infill footprint and the occupancy cells its bounds touch.</summary>
+    void RegisterSynthetic(GameObject instance, List<Vector3> footprint)
+    {
+        if (instance == null || footprint == null || footprint.Count == 0) return;
+        UnregisterSynthetic(instance);
+        syntheticPolygons[instance] = footprint;
+        FootprintCells(footprint, out var min, out var max);
+        for (int x = min.x; x <= max.x; x++)
+        for (int z = min.y; z <= max.y; z++)
+        {
+            var key = new Vector2Int(x, z);
+            if (!syntheticCells.TryGetValue(key, out var list)) syntheticCells[key] = list = new List<GameObject>();
+            list.Add(instance);
+        }
+    }
+
+    void UnregisterSynthetic(GameObject instance)
+    {
+        if (ReferenceEquals(instance, null) || !syntheticPolygons.TryGetValue(instance, out var footprint)) return;
+        syntheticPolygons.Remove(instance);
+        FootprintCells(footprint, out var min, out var max);
+        for (int x = min.x; x <= max.x; x++)
+        for (int z = min.y; z <= max.y; z++)
+        {
+            var key = new Vector2Int(x, z);
+            if (!syntheticCells.TryGetValue(key, out var list)) continue;
+            list.Remove(instance);
+            if (list.Count == 0) syntheticCells.Remove(key);
+        }
+    }
+
+    static void FootprintCells(List<Vector3> footprint, out Vector2Int min, out Vector2Int max)
+    {
+        float minX = float.MaxValue, minZ = float.MaxValue, maxX = float.MinValue, maxZ = float.MinValue;
+        foreach (var point in footprint)
+        {
+            minX = Mathf.Min(minX, point.x); maxX = Mathf.Max(maxX, point.x);
+            minZ = Mathf.Min(minZ, point.z); maxZ = Mathf.Max(maxZ, point.z);
+        }
+        min = new Vector2Int(Mathf.FloorToInt(minX / OccupancyCellSize), Mathf.FloorToInt(minZ / OccupancyCellSize));
+        max = new Vector2Int(Mathf.FloorToInt(maxX / OccupancyCellSize), Mathf.FloorToInt(maxZ / OccupancyCellSize));
     }
 
     public bool HasMappedFootprint(Vector3 center, float radius)
@@ -1000,7 +1053,7 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
         var instance = CreateBuildingObject(new BuildingRecord {
             id = id, label = "Synthetic", kind = kind, footprint = footprint, height = height
         });
-        if (instance != null) syntheticPolygons[instance] = footprint;
+        if (instance != null) RegisterSynthetic(instance, footprint);
         return instance;
     }
 
@@ -1057,7 +1110,7 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
         }
 
         importedBuildings.Add(instance);
-        if (registerSyntheticFootprint) syntheticPolygons[instance] = footprint;
+        if (registerSyntheticFootprint) RegisterSynthetic(instance, footprint);
         return instance;
     }
 
@@ -1106,7 +1159,7 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
     {
         if (building == null) return;
         bool imported = importedBuildings.Remove(building);
-        syntheticPolygons.Remove(building);
+        UnregisterSynthetic(building);
         if (mappedImportedCosts.TryGetValue(building, out int cost))
         {
             mappedImportedCosts.Remove(building);

@@ -17,7 +17,9 @@ public static class TrafficPerformancePolicy
     // ── Pool ────────────────────────────────────────────────────────────────
     // How many bodies are created during the loading card. They are reused for
     // the whole session; only the active count changes with the clock.
-    public const int ImportedPoolSize = 120;
+    // Raised from 120 to 144 with the denser streets; the active caps below
+    // still keep the peak fleet (108) well under the old 147.
+    public const int ImportedPoolSize = 144;
     public const int FallbackPoolSize = 64;
 
     // ── Active fleet ────────────────────────────────────────────────────────
@@ -26,9 +28,13 @@ public static class TrafficPerformancePolicy
     // hour. A 0.30 trough keeps ordinary streets populated (about 40 of 120 at
     // a quiet hour, up to 84 at peak) while staying well below the old 147-body
     // fleet that caused frame-time spikes.
-    public const float MinActiveFraction = 0.30f;
-    public const float MaxActiveFraction = 0.70f;
-    public const int ImportedMinActiveVehicles = 12;
+    //
+    // Denser streets: 0.35-0.75 of a 144 pool is about 50 cars at a quiet hour
+    // and 108 at the peak, and the spawn weighting below keeps most of them
+    // within sight of the bus rather than spread thin out to the edge of the band.
+    public const float MinActiveFraction = 0.35f;
+    public const float MaxActiveFraction = 0.75f;
+    public const int ImportedMinActiveVehicles = 16;
     public const int FallbackMinActiveVehicles = 8;
 
     /// <summary>Maps clock volume to a capped active-vehicle count.</summary>
@@ -56,6 +62,24 @@ public static class TrafficPerformancePolicy
     /// the density target instead of reaching it.
     /// </summary>
     public static float DensitySpawnBandMeters => SplineRadiusMeters;
+
+    /// <summary>Spawns inside this distance are always accepted.</summary>
+    public const float NearSpawnRadiusMeters = 160f;
+    /// <summary>Acceptance at the outer edge of the spawn band.</summary>
+    public const float FarSpawnAcceptance = 0.3f;
+
+    /// <summary>
+    /// Probability of accepting a spawn this far from the bus. Road area grows
+    /// with distance, so an even pick puts most of the fleet near the edge of the
+    /// band, out of sight. Thinning the far spawns concentrates the same number
+    /// of cars on the streets the player actually drives.
+    /// </summary>
+    public static float SpawnAcceptance(float distanceMeters)
+    {
+        if (distanceMeters <= NearSpawnRadiusMeters) return 1f;
+        float t = Mathf.InverseLerp(NearSpawnRadiusMeters, DensitySpawnBandMeters, distanceMeters);
+        return Mathf.Lerp(1f, FarSpawnAcceptance, t);
+    }
     public const float HardDespawnDistanceMeters = 600f;
     public const float VisibleDespawnDistanceMeters = 280f;
     public const float RehomeDistanceMeters = 600f;

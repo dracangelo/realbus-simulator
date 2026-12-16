@@ -7,12 +7,18 @@ public class TrafficVehicleLamps : MonoBehaviour
 {
     static readonly Color LensColor = new Color(0.22f, 0.012f, 0.008f);
     static readonly Color BrakeEmission = new Color(1f, 0.025f, 0.01f);
+    static readonly Color IndicatorColor = new Color(1f, 0.55f, 0.05f);
     static Material sharedMaterial;
+    static Material indicatorMaterial;
 
     AIVehicleController fullAi;
     SplineVehicle spline;
     MeshRenderer lampRenderer;
     MaterialPropertyBlock propertyBlock;
+    // Amber corner lenses, one renderer per side, switched on only for the lit
+    // half of each flash: a car that is not signalling costs nothing extra.
+    MeshRenderer leftIndicator, rightIndicator;
+    float blinkOffset;
 
     void Awake()
     {
@@ -38,7 +44,33 @@ public class TrafficVehicleLamps : MonoBehaviour
 
         lampRenderer.enabled = true;
         SetBrightness(0f);
+
+        if (leftIndicator == null)
+        {
+            leftIndicator = BuildIndicator("Traffic Indicator L", -1f, widthMeters, lengthMeters);
+            rightIndicator = BuildIndicator("Traffic Indicator R", 1f, widthMeters, lengthMeters);
+            blinkOffset = Random.Range(0f, .6f);
+        }
+        leftIndicator.enabled = false;
+        rightIndicator.enabled = false;
     }
+
+    MeshRenderer BuildIndicator(string name, float side, float widthMeters, float lengthMeters)
+    {
+        var lenses = new GameObject(name);
+        lenses.transform.SetParent(transform, false);
+        lenses.AddComponent<MeshFilter>().sharedMesh = BuildIndicatorMesh(side, widthMeters, lengthMeters);
+        var renderer = lenses.AddComponent<MeshRenderer>();
+        renderer.sharedMaterial = GetIndicatorMaterial();
+        renderer.shadowCastingMode = ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+        renderer.enabled = false;
+        return renderer;
+    }
+
+    /// <summary>Lit lenses for a signal state and flash phase: (left, right).</summary>
+    public static (bool left, bool right) IndicatorLamps(int signal, bool hazards, bool phaseOn)
+        => (phaseOn && (hazards || signal < 0), phaseOn && (hazards || signal > 0));
 
     void Update()
     {
@@ -49,6 +81,16 @@ public class TrafficVehicleLamps : MonoBehaviour
         float night = TimeOfDaySystem.Instance != null
             ? TimeOfDaySystem.Instance.ArtificialLightFactor : 0f;
         SetBrightness(Mathf.Max(Mathf.Clamp01(night) * 0.12f, braking ? 1f : 0f));
+
+        if (leftIndicator == null) return;
+        int signal = 0;
+        bool hazards = false;
+        if (fullAi != null && fullAi.enabled) { signal = fullAi.TurnSignal; hazards = fullAi.Hazards; }
+        else if (spline != null && spline.enabled) signal = spline.TurnSignal;
+        var (left, right) = IndicatorLamps(signal, hazards,
+            (signal != 0 || hazards) && LightSystem.BlinkPhase(Time.time + blinkOffset));
+        if (leftIndicator.enabled != left) leftIndicator.enabled = left;
+        if (rightIndicator.enabled != right) rightIndicator.enabled = right;
     }
 
     void SetBrightness(float brightness)
@@ -65,9 +107,75 @@ public class TrafficVehicleLamps : MonoBehaviour
 
     void OnDestroy()
     {
-        if (lampRenderer == null) return;
-        var filter = lampRenderer.GetComponent<MeshFilter>();
-        if (filter != null && filter.sharedMesh != null) Destroy(filter.sharedMesh);
+        foreach (var renderer in new[] { lampRenderer, leftIndicator, rightIndicator })
+        {
+            if (renderer == null) continue;
+            var filter = renderer.GetComponent<MeshFilter>();
+            if (filter != null && filter.sharedMesh != null) Destroy(filter.sharedMesh);
+        }
+    }
+
+    /// <summary>A front and a rear amber lens at one side's corners.</summary>
+    Mesh BuildIndicatorMesh(float side, float widthMeters, float lengthMeters)
+    {
+        MeasureBody(out Vector3 center, out float height);
+        float lensW = Mathf.Clamp(widthMeters * 0.07f, 0.08f, 0.16f);
+        float lensH = Mathf.Clamp(height * 0.06f, 0.05f, 0.09f);
+        float x = side * Mathf.Max(lensW, widthMeters * 0.43f);
+        float rearY = center.y - Mathf.Max(0.05f, height * 0.13f) + lensH * 1.2f;
+        float frontY = center.y - Mathf.Max(0.05f, height * 0.12f);
+        float half = Mathf.Max(0.8f, lengthMeters * 0.47f);
+        float rearZ = center.z - half - 0.03f;
+        float frontZ = center.z + half + 0.03f;
+        float w = lensW * .5f, h = lensH * .5f;
+
+        var mesh = new Mesh { name = "Traffic Indicator Lenses" };
+        mesh.vertices = new[]
+        {
+            new Vector3(x - w, rearY - h, rearZ), new Vector3(x - w, rearY + h, rearZ),
+            new Vector3(x + w, rearY + h, rearZ), new Vector3(x + w, rearY - h, rearZ),
+            new Vector3(x - w, frontY - h, frontZ), new Vector3(x - w, frontY + h, frontZ),
+            new Vector3(x + w, frontY + h, frontZ), new Vector3(x + w, frontY - h, frontZ),
+        };
+        mesh.normals = new[]
+        {
+            Vector3.back, Vector3.back, Vector3.back, Vector3.back,
+            Vector3.forward, Vector3.forward, Vector3.forward, Vector3.forward,
+        };
+        // The rear lens faces backward (clockwise seen from behind); the front one
+        // is wound the other way so it faces forward.
+        mesh.SetTriangles(new[] { 0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6 }, 0);
+        mesh.RecalculateBounds();
+        return mesh;
+    }
+
+    void MeasureBody(out Vector3 center, out float height)
+    {
+        Bounds bounds = default;
+        bool hasBounds = false;
+        foreach (Renderer candidate in GetComponentsInChildren<Renderer>(true))
+        {
+            if (candidate == null || candidate == lampRenderer || candidate == leftIndicator || candidate == rightIndicator) continue;
+            if (!hasBounds) { bounds = candidate.bounds; hasBounds = true; }
+            else bounds.Encapsulate(candidate.bounds);
+        }
+        center = hasBounds ? transform.InverseTransformPoint(bounds.center) : Vector3.zero;
+        height = hasBounds ? bounds.size.y : 1.4f;
+    }
+
+    static Material GetIndicatorMaterial()
+    {
+        if (indicatorMaterial != null) return indicatorMaterial;
+        Shader shader = Shader.Find("Standard");
+        if (shader == null) shader = Shader.Find("Unlit/Color");
+        if (shader == null) return null;
+        indicatorMaterial = new Material(shader) { name = "Traffic Indicator Material", color = IndicatorColor };
+        if (indicatorMaterial.HasProperty("_EmissionColor"))
+        {
+            indicatorMaterial.EnableKeyword("_EMISSION");
+            indicatorMaterial.SetColor("_EmissionColor", IndicatorColor * 2.4f);
+        }
+        return indicatorMaterial;
     }
 
     Mesh BuildLensMesh(float widthMeters, float lengthMeters)

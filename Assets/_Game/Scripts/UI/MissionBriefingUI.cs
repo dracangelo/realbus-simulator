@@ -24,6 +24,25 @@ public class MissionBriefingUI : MonoBehaviour
     public TextMeshProUGUI departureText;
     public TextMeshProUGUI durationText;
     public TextMeshProUGUI difficultyText;
+    StarRatingGraphic difficultyStars;
+
+    /// <summary>The difficulty stars, drawn over the difficulty label's left edge.</summary>
+    StarRatingGraphic DifficultyStars()
+    {
+        if (difficultyStars != null) return difficultyStars;
+        var go = new GameObject("DifficultyStars", typeof(RectTransform), typeof(StarRatingGraphic));
+        go.transform.SetParent(difficultyText.transform, false);
+        var rect = (RectTransform)go.transform;
+        rect.anchorMin = new Vector2(0f, 0f);
+        rect.anchorMax = new Vector2(0f, 1f);
+        rect.pivot = new Vector2(0f, .5f);
+        rect.anchoredPosition = Vector2.zero;
+        rect.sizeDelta = new Vector2(Mathf.Max(60f, difficultyText.fontSize * 1.15f * 5f), 0f);
+        difficultyStars = go.GetComponent<StarRatingGraphic>();
+        difficultyStars.litColor = UITheme.TertiaryDim;
+        difficultyStars.raycastTarget = false;
+        return difficultyStars;
+    }
     public TextMeshProUGUI targetText;
 
     [Header("Stops List")]
@@ -215,9 +234,9 @@ public class MissionBriefingUI : MonoBehaviour
         if (difficultyText)
         {
             int difficulty = missionData != null ? Mathf.Clamp(missionData.starRating, 1, 5) : Mathf.Clamp(activeRoute.difficulty, 1, 5);
-            difficultyText.text = new string('★', difficulty) + new string('☆', Mathf.Max(0, 5 - difficulty));
-            difficultyText.color = UITheme.TertiaryDim;
-            difficultyText.font = UITheme.GetFont(UITheme.FontWeight.Bold);
+            // Drawn as shapes: neither UI font has a star glyph, so text stars were boxes.
+            difficultyText.text = string.Empty;
+            DifficultyStars().SetLitStars(difficulty);
         }
 
         if (targetText)

@@ -19,7 +19,7 @@ public class TrafficPerformanceTests
         Assert.That(quiet, Is.LessThan(daytime), "night traffic should be visibly lighter than midday");
         Assert.That(daytime, Is.LessThan(rush), "rush-hour traffic should be visibly denser than midday");
         Assert.That(quiet, Is.GreaterThanOrEqualTo(12), "quiet hours retain a meaningful traffic floor");
-        Assert.That(rush, Is.EqualTo(84), "rush hour stays within the 70% cap of a 120-car pool");
+        Assert.That(rush, Is.EqualTo(90), "rush hour stays within the 75% cap of a 120-car pool");
     }
 
     [Test]
@@ -40,15 +40,15 @@ public class TrafficPerformanceTests
     public void ActiveFleetStaysWellBelowThePoolAtEveryHour()
     {
         Assert.That(TrafficPerformancePolicy.MinActiveFraction, Is.LessThan(TrafficPerformancePolicy.MaxActiveFraction));
-        Assert.That(TrafficPerformancePolicy.MaxActiveFraction, Is.LessThanOrEqualTo(0.70f),
+        Assert.That(TrafficPerformancePolicy.MaxActiveFraction, Is.LessThanOrEqualTo(0.75f),
             "the active fleet stays well below the old 147 bodies on the road");
-        Assert.That(TrafficPerformancePolicy.PoolSize(true), Is.LessThanOrEqualTo(120));
+        Assert.That(TrafficPerformancePolicy.PoolSize(true), Is.LessThanOrEqualTo(144));
         Assert.That(TrafficPerformancePolicy.PoolSize(false), Is.LessThan(TrafficPerformancePolicy.PoolSize(true)));
-        Assert.That(TrafficPerformancePolicy.MinActiveVehicles(true), Is.LessThanOrEqualTo(12));
+        Assert.That(TrafficPerformancePolicy.MinActiveVehicles(true), Is.LessThanOrEqualTo(16));
         Assert.That(TrafficPerformancePolicy.MinActiveVehicles(false), Is.LessThan(TrafficPerformancePolicy.MinActiveVehicles(true)));
 
         int rushActive = Mathf.RoundToInt(TrafficPerformancePolicy.MaxActiveFraction * TrafficPerformancePolicy.PoolSize(true));
-        Assert.That(rushActive, Is.LessThanOrEqualTo(84),
+        Assert.That(rushActive, Is.LessThanOrEqualTo(108),
             "a rush-hour street stays well below the old 147-car active fleet");
     }
 

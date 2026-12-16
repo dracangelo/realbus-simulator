@@ -407,6 +407,7 @@ public class VehiclePool : MonoBehaviour
         // the time of day, so the street's temperament follows the clock.
         ApplyDriver(pv.full, pv.spline, DriverBehaviour.Roll(Random.value, driverSeed++,
             ClockMinutes(), pv.type));
+        if (pv.full.matatu != null) pv.full.matatu.ResetRun();
         if (!TryPickSpawnLink(pv, out int startNode, out int targetNode, out int lane,
                 out float along01, avoidPlayerView))
             return false;
@@ -541,6 +542,15 @@ public class VehiclePool : MonoBehaviour
             {
                 busesCreated++;
                 if (applyBusHandling) TrafficBusPolicy.Apply(ai, spline);
+                // Most minibuses on a Nairobi street are matatus: their own driver,
+                // kerbside stops and loud paint.
+                if (MatatuRules.IsMatatu(i))
+                {
+                    ai.matatu = go.GetComponent<MatatuBehaviour>();
+                    if (ai.matatu == null) ai.matatu = go.AddComponent<MatatuBehaviour>();
+                    TrafficLivery.ApplyPaint(go, MatatuRules.PaintFor(i), 0.7f);
+                    ApplyDriver(ai, spline, MatatuRules.Driver(Random.value, i * 41 + 3));
+                }
             }
 
             var participant = go.GetComponent<TrafficParticipant>();
@@ -809,6 +819,10 @@ public class VehiclePool : MonoBehaviour
                 float distance = Vector3.Distance(playerBus.position, point);
                 float maxDistance = TrafficPerformancePolicy.DensitySpawnBandMeters;
                 if (distance < minSpawnDistanceFromPlayerMeters || distance > maxDistance) continue;
+                // Favour the streets the player can see. Road area grows with
+                // distance, so an even pick put most of the fleet 250-400 m out,
+                // which costs the same as a car in view and adds nothing to it.
+                if (Random.value > TrafficPerformancePolicy.SpawnAcceptance(distance)) continue;
                 // Only avoid close-range pop-in right in the player's immediate windscreen.
                 // Traffic further out (80m-400m) can and should populate the road ahead,
                 // including oncoming traffic heading back towards the bus.
@@ -1185,12 +1199,16 @@ public class VehiclePool : MonoBehaviour
     /// <summary>Gives both tiers of one body the same driver.</summary>
     void ApplyDriver(AIVehicleController ai, SplineVehicle spline, DriverProfile driver)
     {
+        bool matatu = ai != null && ai.matatu != null;
+        // A matatu always gets a matatu driver, whatever the clock would have rolled.
+        if (matatu && driver.temperament != DriverTemperament.Aggressive && driver.temperament != DriverTemperament.Assertive)
+            driver = MatatuRules.Driver(Random.value, driverSeed++);
         if (ai != null) { ai.driver = driver; ai.desiredSpeedFactor = driver.speedFactor; }
         if (spline == null) return;
         spline.driver = driver;
         spline.desiredSpeedFactor = driver.speedFactor;
         // The pool types the body through its full controller; the spline copy keeps its default.
-        if (applyBusHandling && ai != null && ai.vehicleType == AIVehicleController.VehicleType.Bus)
+        if (applyBusHandling && !matatu && ai != null && ai.vehicleType == AIVehicleController.VehicleType.Bus)
             spline.desiredSpeedFactor = Mathf.Min(spline.desiredSpeedFactor, TrafficBusPolicy.MaxSplineCruiseFactor);
     }
 

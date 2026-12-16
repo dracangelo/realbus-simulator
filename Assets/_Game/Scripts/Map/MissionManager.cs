@@ -53,6 +53,10 @@ public class MissionManager : MonoBehaviour
     public bool AutopilotActive { get; private set; }
 
     private Vector3 nextStopWorldPos;
+    /// <summary>Where the bus is heading next. Matatus read it to pull in at the same stop.</summary>
+    public Vector3 NextStopWorldPosition => nextStopWorldPos;
+    public bool HasNextStop => routeActive && currentRoute != null && currentRoute.stops != null &&
+        currentStopIndex >= 0 && currentStopIndex < currentRoute.stops.Length;
     bool missionStarting;
     public bool isProcessingStop { get; private set; } = false;
 

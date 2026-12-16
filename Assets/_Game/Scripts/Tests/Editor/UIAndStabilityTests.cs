@@ -74,7 +74,8 @@ public class UIAndStabilityTests
 
     [TestCase("NBO STOP 928938241 • MINIBUSES TO WESTLANDS VIA STOP 1284303773 (RETURN)", "WESTLANDS")]
     [TestCase("Route 46 TO Kibera", "KIBERA")]
-    [TestCase("CBD - Westlands", "CBD - WESTLANDS")]
+    [TestCase("CBD - Westlands", "WESTLANDS")]
+    [TestCase("Strand Station Loop", "STRAND STATION LOOP")]
     public void DisplayDestination_ReducesGeneratedRouteNamesToTheDestination(string routeName, string expected)
     {
         Assert.That(HUDManager.DisplayDestination(routeName), Is.EqualTo(expected));

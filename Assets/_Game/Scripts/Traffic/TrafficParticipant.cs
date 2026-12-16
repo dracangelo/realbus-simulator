@@ -35,6 +35,11 @@ public class TrafficParticipant : MonoBehaviour
     {
         get { CacheOwner(); return bus != null; }
     }
+    /// <summary>The full-detail AI controller of this body, if it has one.</summary>
+    public AIVehicleController Ai
+    {
+        get { CacheOwner(); return ai; }
+    }
     void Awake() { CacheOwner(true); }
     /// <summary>The player's bus, when it is on the road. Drivers watch it pull out of stops.</summary>
     public static TrafficParticipant Player
@@ -254,6 +259,31 @@ public class TrafficParticipant : MonoBehaviour
                 reach * reach + lateralLimit * lateralLimit) continue;
             if (Mathf.Abs(Vector3.Dot(vehicle.forward, offset)) < length &&
                 Mathf.Abs(Vector3.Dot(vehicle.right, offset) - sideOffset) < tolerance) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// True when nothing occupies the strip <paramref name="sideOffset"/> to the side
+    /// of this vehicle from <paramref name="behind"/> metres back to
+    /// <paramref name="ahead"/> metres forward, whichever way it is travelling.
+    /// Used before going round a stopped bus through the oncoming lane, where the
+    /// look has to reach much further ahead than behind.
+    /// </summary>
+    public static bool OncomingLaneClear(Transform vehicle, float sideOffset, float ahead, float behind,
+        float ownWidth, TrafficParticipant ignore = null)
+    {
+        if (vehicle == null) return false;
+        float reach = Mathf.Max(ahead, behind) + Mathf.Abs(sideOffset) + 4f;
+        foreach (var other in active)
+        {
+            if (other == null || other.transform == vehicle || other == ignore) continue;
+            Vector3 offset = other.transform.position - vehicle.position;
+            if (offset.x * offset.x + offset.z * offset.z > reach * reach) continue;
+            float along = Vector3.Dot(vehicle.forward, offset);
+            float tolerance = (Mathf.Max(1f, ownWidth) + WidthOf(other)) * 0.5f + .5f + other.length * .1f;
+            if (along > ahead + other.length * .5f || along < -behind - other.length * .5f) continue;
+            if (Mathf.Abs(Vector3.Dot(vehicle.right, offset) - sideOffset) < tolerance) return false;
         }
         return true;
     }

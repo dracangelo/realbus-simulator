@@ -14,6 +14,10 @@ using UnityEngine;
 /// the project's other scenery (stop posters, traffic fallbacks) is built the same
 /// way and the pack folders are known to be empty.
 ///
+/// By day under cloud, a photographed sky from <see cref="SkyHdriLibrary"/> is
+/// faded in between the stars and the noise clouds, turned so its sun sits where
+/// the game's sun is; the noise clouds thin out and keep drifting over it.
+///
 /// Everything is driven by pure mapping functions (<see cref="CloudCoverageFor"/>,
 /// <see cref="StarVisibilityFor"/>, <see cref="CloudTintFor"/>, ...) so the rules
 /// are testable without a rendered frame.
@@ -66,6 +70,18 @@ public class SkyEnvironmentController : MonoBehaviour
     public float daySkyExposure = 1.3f;
     public float nightSkyExposure = 0.12f;
 
+    [Header("Photographed Sky")]
+    [Tooltip("Draw the panoramas in Resources/SkyHdri by day when the weather is cloudy. See SkyHdriLibrary.")]
+    public bool useHdriSky = true;
+    [Tooltip("Panorama dome radius: between the cloud layer and the stars.")]
+    public float hdriDomeRadius = 435f;
+    [Tooltip("Most of the sky the panorama may cover; the rest is the procedural sky's colour.")]
+    [Range(0f, 1f)] public float hdriMaxOpacity = 0.9f;
+    [Tooltip("How much the drifting noise clouds thin out while a panorama is shown, so they move over it instead of hiding it.")]
+    [Range(0f, 1f)] public float hdriCloudSuppression = 0.8f;
+    [Tooltip("Opacity change per second; one panorama fades out fully before the next fades in.")]
+    public float hdriFadePerSecond = 0.25f;
+
     [Header("Transition")]
     public float lerpSpeed = 0.6f;
 
@@ -79,6 +95,10 @@ public class SkyEnvironmentController : MonoBehaviour
     public float starVisibility;
     public float currentMoonIntensity;
     public float skyExposure;
+    [Tooltip("Opacity of the photographed sky currently drawn.")]
+    public float hdriWeight;
+    [Tooltip("Photographed sky currently on the dome, if any.")]
+    public string hdriSkyName;
 
     Transform domeRoot;
     Transform cloudDome;
@@ -90,6 +110,12 @@ public class SkyEnvironmentController : MonoBehaviour
     Material cloudMaterial;
     Material starMaterial;
     Material moonMaterial;
+    Transform hdriDome;
+    MeshRenderer hdriRenderer;
+    Material hdriMaterial;
+    List<SkyHdriLibrary.Sky> hdriSkies = new List<SkyHdriLibrary.Sky>();
+    readonly List<SkyHdriLibrary.Kind> hdriKinds = new List<SkyHdriLibrary.Kind>();
+    int hdriIndex = -1;
     Light moonLight;
     Vector2 cloudOffset;
     Camera trackedCamera;
@@ -236,6 +262,15 @@ public class SkyEnvironmentController : MonoBehaviour
 
     // ── Construction ─────────────────────────────────────────────────
 
+    // Sky layers draw after the skybox (which follows the opaque queues) and before
+    // the world's own transparent surfaces at 3000, back to front by their real
+    // depth. They used to share queue 3000 with each other and with glass and rain,
+    // and concentric domes around the camera give the sorter nothing to go on.
+    public const int StarLayerQueue = 2510;
+    public const int MoonLayerQueue = 2520;
+    public const int HdriLayerQueue = 2530;
+    public const int CloudLayerQueue = 2540;
+
     void Build()
     {
         if (domeRoot != null) return;
@@ -250,15 +285,17 @@ public class SkyEnvironmentController : MonoBehaviour
         domeRoot = new GameObject("SkyEnvironment_Domes").transform;
         domeRoot.SetParent(transform, false);
 
-        cloudMaterial = BuildLayerMaterial(unlit, BuildCloudTexture(), "SkyEnvironment_Clouds_Mat");
+        cloudMaterial = BuildLayerMaterial(unlit, BuildCloudTexture(), "SkyEnvironment_Clouds_Mat", CloudLayerQueue);
         cloudDome = BuildDome("SkyEnvironment_Clouds", cloudDomeRadius, cloudMaterial, out cloudRenderer);
 
-        starMaterial = BuildLayerMaterial(unlit, BuildStarTexture(), "SkyEnvironment_Stars_Mat");
+        starMaterial = BuildLayerMaterial(unlit, BuildStarTexture(), "SkyEnvironment_Stars_Mat", StarLayerQueue);
         starDome = BuildDome("SkyEnvironment_Stars", starDomeRadius, starMaterial, out starRenderer);
         SetMaterialColor(starMaterial, new Color(1f, 1f, 1f, 0f));
 
-        moonMaterial = BuildLayerMaterial(unlit, BuildMoonTexture(), "SkyEnvironment_Moon_Mat");
+        moonMaterial = BuildLayerMaterial(unlit, BuildMoonTexture(), "SkyEnvironment_Moon_Mat", MoonLayerQueue);
         moonDisc = BuildMoonDisc(moonMaterial, out moonRenderer);
+
+        BuildHdriLayer(unlit);
 
         moonLight = BuildMoonLight();
         ApplySkybox();
@@ -269,13 +306,33 @@ public class SkyEnvironmentController : MonoBehaviour
     // overlay shader: tint in _Color, ZWrite-off and cull-off.
     static Shader ResolveUnlitShader() => BuiltInShaders.Overlay;
 
-    static Material BuildLayerMaterial(Shader shader, Texture2D texture, string name)
+    static Material BuildLayerMaterial(Shader shader, Texture2D texture, string name, int renderQueue)
     {
         var material = new Material(shader) { name = name };
         if (material.HasProperty("_MainTex")) material.SetTexture("_MainTex", texture);
         SetMaterialColor(material, Color.white);
-        material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+        material.renderQueue = renderQueue;
         return material;
+    }
+
+    /// <summary>
+    /// The photographed-sky dome, built only when <c>Resources/SkyHdri</c> holds at
+    /// least one usable panorama. It starts hidden; <see cref="UpdateHdriLayer"/>
+    /// chooses the panorama and fades it in.
+    /// </summary>
+    void BuildHdriLayer(Shader shader)
+    {
+        if (!useHdriSky) return;
+        hdriSkies = SkyHdriLibrary.Load();
+        hdriKinds.Clear();
+        foreach (var sky in hdriSkies) hdriKinds.Add(sky.kind);
+        if (hdriSkies.Count == 0) return;
+
+        hdriMaterial = BuildLayerMaterial(shader, null, "SkyEnvironment_Hdri_Mat", HdriLayerQueue);
+        hdriDome = BuildDome("SkyEnvironment_Hdri", hdriDomeRadius, hdriMaterial, out hdriRenderer, equirect: true);
+        hdriRenderer.enabled = false;
+        hdriIndex = -1;
+        hdriWeight = 0f;
     }
 
     static void SetMaterialColor(Material material, Color color)
@@ -289,7 +346,11 @@ public class SkyEnvironmentController : MonoBehaviour
     /// is checked per triangle rather than assumed: a dome that culls its own
     /// inward faces is an invisible sky.
     /// </summary>
-    Transform BuildDome(string name, float radius, Material material, out MeshRenderer renderer)
+    /// <param name="equirect">Map an equirectangular panorama instead of the tiling
+    /// cloud and star textures: the texture's columns run clockwise as seen from
+    /// inside (so it is not mirrored), its rows follow true elevation, and vertex
+    /// alpha fades the panorama out toward the horizon.</param>
+    Transform BuildDome(string name, float radius, Material material, out MeshRenderer renderer, bool equirect = false)
     {
         int segments = Mathf.Max(8, domeSegments);
         int rings = Mathf.Max(3, domeRings);
@@ -297,12 +358,14 @@ public class SkyEnvironmentController : MonoBehaviour
 
         var vertices = new List<Vector3>();
         var uvs = new List<Vector2>();
+        var colors = equirect ? new List<Color>() : null;
         var triangles = new List<int>();
 
         for (int ring = 0; ring <= rings; ring++)
         {
             float t = ring / (float)rings;
-            float elevation = Mathf.Lerp(-skirtDegrees, 90f, t) * Mathf.Deg2Rad;
+            float elevationDegrees = Mathf.Lerp(-skirtDegrees, 90f, t);
+            float elevation = elevationDegrees * Mathf.Deg2Rad;
             float y = Mathf.Sin(elevation);
             float ringRadius = Mathf.Cos(elevation);
             for (int segment = 0; segment <= segments; segment++)
@@ -310,7 +373,14 @@ public class SkyEnvironmentController : MonoBehaviour
                 float u = segment / (float)segments;
                 float azimuth = u * Mathf.PI * 2f;
                 vertices.Add(new Vector3(Mathf.Cos(azimuth) * ringRadius, y, Mathf.Sin(azimuth) * ringRadius));
-                uvs.Add(new Vector2(u, t));
+                if (equirect)
+                {
+                    // Azimuth runs anticlockwise seen from above, so the panorama's
+                    // columns run the other way to read left-to-right from inside.
+                    uvs.Add(new Vector2(1f - u, SkyHdriLibrary.EquirectV(elevationDegrees)));
+                    colors.Add(new Color(1f, 1f, 1f, SkyHdriLibrary.HorizonFade(elevationDegrees)));
+                }
+                else uvs.Add(new Vector2(u, t));
             }
         }
 
@@ -329,6 +399,7 @@ public class SkyEnvironmentController : MonoBehaviour
         var mesh = new Mesh { name = name + "_Mesh" };
         mesh.SetVertices(vertices);
         mesh.SetUVs(0, uvs);
+        if (colors != null) mesh.SetColors(colors);
         mesh.SetTriangles(triangles, 0);
         mesh.RecalculateBounds();
 
@@ -448,8 +519,10 @@ public class SkyEnvironmentController : MonoBehaviour
         if (cloudRenderer != null && cloudRenderer.sharedMaterial != null)
             cloudRenderer.sharedMaterial.mainTextureOffset = cloudOffset;
 
+        UpdateHdriLayer(dt, sunElevation, toSun, skyTint);
+
         Color cloudTint = CloudTintFor(daylight, skyTint, cloudDarkness, dayCloudColor, nightCloudColor, stormDarkening);
-        cloudTint.a = Mathf.Lerp(minCloudAlpha, maxCloudAlpha, cloudCoverage);
+        cloudTint.a = Mathf.Lerp(minCloudAlpha, maxCloudAlpha, cloudCoverage) * (1f - hdriWeight * hdriCloudSuppression);
         if (cloudRenderer != null && cloudRenderer.sharedMaterial != null)
             SetMaterialColor(cloudRenderer.sharedMaterial, cloudTint);
 
@@ -459,6 +532,50 @@ public class SkyEnvironmentController : MonoBehaviour
         PositionMoon(toSun, isNight);
         ApplySkyboxFrame(skyTint, daylight, isNight);
         FollowCamera();
+    }
+
+    /// <summary>
+    /// Chooses the panorama the weather calls for, fades it toward the opacity the
+    /// cloud cover and the hour allow, and turns it so its sun faces the game's sun.
+    /// A different panorama only takes over once the current one has faded out, so
+    /// the sky never swaps texture while it is visible.
+    /// </summary>
+    void UpdateHdriLayer(float dt, float sunElevation, Vector3 toSun, Color skyTint)
+    {
+        if (hdriRenderer == null || hdriMaterial == null || hdriSkies.Count == 0)
+        {
+            hdriWeight = 0f;
+            return;
+        }
+
+        SkyHdriLibrary.Kind wanted = SkyHdriLibrary.KindFor(targetCloudCoverage, cloudDarkness, sunElevation);
+        int wantedIndex = SkyHdriLibrary.Pick(hdriKinds, wanted);
+        float target = useHdriSky ? SkyHdriLibrary.WeightFor(cloudCoverage, sunElevation, hdriMaxOpacity) : 0f;
+
+        if (wantedIndex != hdriIndex)
+        {
+            if (hdriIndex < 0 || hdriWeight <= 0.01f)
+            {
+                hdriIndex = wantedIndex;
+                var chosen = hdriSkies[hdriIndex];
+                hdriMaterial.mainTexture = chosen.texture;
+                hdriSkyName = chosen.name;
+            }
+            else target = 0f;
+        }
+
+        hdriWeight = Mathf.MoveTowards(hdriWeight, target, Mathf.Max(0.01f, hdriFadePerSecond) * Mathf.Max(0f, dt));
+        hdriRenderer.enabled = hdriWeight > 0.001f;
+        if (!hdriRenderer.enabled || hdriIndex < 0) return;
+
+        var sky = hdriSkies[hdriIndex];
+        hdriDome.localRotation = Quaternion.Euler(0f, SkyHdriLibrary.YawToSun(sky.sunU, toSun), 0f);
+        Color tint = SkyHdriLibrary.TintFor(sky.exposure, SkyLightLevelFor(sunElevation), cloudDarkness, stormDarkening, skyTint);
+        // The tint is a linear multiplier; material colours are authored in gamma
+        // space and converted on upload in a linear project.
+        Color authored = tint.gamma;
+        authored.a = hdriWeight;
+        SetMaterialColor(hdriMaterial, authored);
     }
 
     void PositionMoon(Vector3 toSun, bool isNight)
@@ -516,6 +633,8 @@ public class SkyEnvironmentController : MonoBehaviour
         float starScale = Mathf.Min(starDomeRadius, reach) / Mathf.Max(1f, starDomeRadius);
         if (cloudDome != null) cloudDome.localScale = Vector3.one * cloudDomeRadius * cloudScale;
         if (starDome != null) starDome.localScale = Vector3.one * starDomeRadius * starScale;
+        if (hdriDome != null)
+            hdriDome.localScale = Vector3.one * hdriDomeRadius * Mathf.Min(hdriDomeRadius, reach) / Mathf.Max(1f, hdriDomeRadius);
     }
 
     // ── Generated textures ───────────────────────────────────────────

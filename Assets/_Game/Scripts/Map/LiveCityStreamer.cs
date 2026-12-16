@@ -13,7 +13,7 @@ public class LiveCityStreamer : MonoBehaviour
     // well above the original values so the city reads as populated and planted:
     // placement is bounded per frame, so denser dressing costs frame time
     // gradually rather than all at once.
-    public int maxProps = 4000;
+    public int maxProps = StreetscapePolicy.PlantingBudget;
     /// <summary>
     /// Props are kept alive out to the load radius but only drawn near the bus. The
     /// far half of a 340 m ring is a few pixels of greenery, and keeping thousands of
@@ -45,11 +45,11 @@ public class LiveCityStreamer : MonoBehaviour
     [Tooltip("Side of one open-ground cell, in metres. The scatter plants inside these, not along a road.")]
     [Min(6f)] public float scatterCellSize = 22f;
     [Tooltip("Greenery spots offered per open-ground cell.")]
-    [Range(1, 6)] public int scatterPerCell = 4;
+    [Range(1, 6)] public int scatterPerCell = 5;
     [Tooltip("Chance an offered spot is actually planted, so greenery clumps like parks and verges instead of covering the ground evenly.")]
-    [Range(0f, 1f)] public float scatterChance = 0.72f;
+    [Range(0f, 1f)] public float scatterChance = 0.82f;
     [Tooltip("Most greenery props standing away from any road at once.")]
-    public int maxScatterProps = 1400;
+    public int maxScatterProps = StreetscapePolicy.OpenGroundPlantingBudget;
 
     const float FirstSampleOffset = 12f;
     /// <summary>Key offset that keeps a deeper-row prop distinct from the kerb sample it grew from.</summary>
@@ -152,6 +152,11 @@ public class LiveCityStreamer : MonoBehaviour
         public Vector3 center, direction;
         public Quaternion rotation;
         public float radius, phase;
+        /// <summary>Radius kept clear of buildings: the canopy for most props, the trunk for a street tree.</summary>
+        public float footprint;
+        /// <summary>Radius this prop blocks at walking height.</summary>
+        public float walkRadius;
+        public Vector2Int gridCell;
         public bool scattered;
         /// <summary>Seconds accumulated since this walker last had its pose updated.</summary>
         public float animationTimer;
@@ -166,7 +171,18 @@ public class LiveCityStreamer : MonoBehaviour
     /// <summary>Way id reserved for the open-ground keys; no real road can own it.</summary>
     const long ScatterWayId = long.MinValue;
     readonly Collider[] overlaps = new Collider[16];
+    /// <summary>
+    /// Active props by grid cell. The spacing test used to compare every candidate
+    /// with every prop already standing, which is quadratic in the planting and was
+    /// the real ceiling on how green a street could get.
+    /// </summary>
+    readonly Dictionary<Vector2Int, List<Spawned>> grid = new Dictionary<Vector2Int, List<Spawned>>();
+    const float GridCellSize = 16f;
+    float largestRadius = 1f;
     RoadSurfaceIndex index;
+
+    /// <summary>The live streamer, if one is running.</summary>
+    public static LiveCityStreamer Active { get; private set; }
     int triangles, walkers;
     public int ActiveCount => active.Count;
     public int WalkerCount => walkers;
@@ -179,18 +195,112 @@ public class LiveCityStreamer : MonoBehaviour
         get
         {
             int count = 0;
-            foreach (var item in active.Values) if (index != null && index.Contains(item.center, item.radius)) count++;
+            // Measured at ground level: a street tree's canopy may shade the footway, its trunk may not stand in the road.
+            foreach (var item in active.Values) if (index != null && index.Contains(item.center, item.walkRadius)) count++;
             return count;
         }
     }
 
-    void OnEnable() { StartCoroutine(Stream()); }
+    void OnEnable() { Active = this; StartCoroutine(Stream()); }
     void OnDisable()
     {
+        if (Active == this) Active = null;
         StopAllCoroutines();
         foreach (var item in active.Values) if (item.go != null) Destroy(item.go);
-        active.Clear(); walkerItems.Clear(); swaying.Clear();
+        active.Clear(); walkerItems.Clear(); swaying.Clear(); grid.Clear();
         scatterCells.Clear(); triangles = walkers = 0; index = null;
+    }
+
+    static Vector2Int GridCell(Vector3 point)
+        => new Vector2Int(Mathf.FloorToInt(point.x / GridCellSize), Mathf.FloorToInt(point.z / GridCellSize));
+
+    void Track(Spawned item)
+    {
+        item.gridCell = GridCell(item.center);
+        if (!grid.TryGetValue(item.gridCell, out var list)) grid[item.gridCell] = list = new List<Spawned>();
+        list.Add(item);
+        largestRadius = Mathf.Max(largestRadius, item.radius);
+    }
+
+    void Untrack(Spawned item)
+    {
+        if (item == null || !grid.TryGetValue(item.gridCell, out var list)) return;
+        list.Remove(item);
+        if (list.Count == 0) grid.Remove(item.gridCell);
+    }
+
+    /// <summary>
+    /// True when a prop of <paramref name="radius"/> at <paramref name="position"/> would
+    /// stand closer than <paramref name="padding"/> to a prop already placed. A walker
+    /// only keeps clear of other walkers; it may pass a tree or a bench.
+    /// </summary>
+    bool Crowded(Vector3 position, float radius, float padding, bool walkersOnly)
+    {
+        float reach = radius + largestRadius + padding;
+        var lo = GridCell(position - new Vector3(reach, 0f, reach));
+        var hi = GridCell(position + new Vector3(reach, 0f, reach));
+        for (int x = lo.x; x <= hi.x; x++)
+        for (int z = lo.y; z <= hi.y; z++)
+        {
+            if (!grid.TryGetValue(new Vector2Int(x, z), out var list)) continue;
+            foreach (var item in list)
+            {
+                if (walkersOnly && item.entry.kind != LiveCityCatalog.Kind.Pedestrian) continue;
+                float limit = radius + item.radius + padding;
+                if (FlatDistanceSquared(position, item.center) < limit * limit) return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// True when street dressing stands in the way of someone walking through
+    /// <paramref name="point"/>. A tree only blocks at its trunk; its canopy is
+    /// overhead. Ambient walkers are not obstacles.
+    /// </summary>
+    public bool BlocksWalkway(Vector3 point, float radius)
+    {
+        float reach = radius + largestRadius;
+        var lo = GridCell(point - new Vector3(reach, 0f, reach));
+        var hi = GridCell(point + new Vector3(reach, 0f, reach));
+        for (int x = lo.x; x <= hi.x; x++)
+        for (int z = lo.y; z <= hi.y; z++)
+        {
+            if (!grid.TryGetValue(new Vector2Int(x, z), out var list)) continue;
+            foreach (var item in list)
+            {
+                if (item.entry.kind == LiveCityCatalog.Kind.Pedestrian) continue;
+                float limit = radius + item.walkRadius;
+                if (FlatDistanceSquared(point, item.center) < limit * limit) return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Radius a prop of this kind blocks at walking height.</summary>
+    public static float WalkRadiusFor(LiveCityCatalog.Kind kind, float radius)
+        => kind == LiveCityCatalog.Kind.Tree ? Mathf.Min(radius, StreetscapePolicy.TreeTrunkWalkRadius) : radius;
+
+    /// <summary>
+    /// Where a kerb-row prop stands behind the asphalt edge, and the radius it keeps
+    /// clear of walls. A street tree is set at a fixed trunk line with its canopy over
+    /// the footway; pushing the whole canopy behind the kerb used to put the trunk
+    /// inside the first building, so the planting was refused on every built-up street.
+    /// </summary>
+    public static void KerbPlacement(LiveCityCatalog.Kind kind, float radius, out float offsetFromEdge, out float buildingClearance)
+    {
+        if (kind == LiveCityCatalog.Kind.Tree)
+        {
+            offsetFromEdge = StreetscapePolicy.StreetTreeTrunkOffset;
+            buildingClearance = Mathf.Min(radius, StreetscapePolicy.TreeTrunkClearance);
+            return;
+        }
+        // A street light's bounds include its cantilever arm, which reaches over
+        // the carriageway. Set the pole close to the kerb and let the arm span
+        // the road instead of pushing the whole model back by half its width.
+        float setback = kind == LiveCityCatalog.Kind.StreetLight ? Mathf.Min(radius, .9f) : radius;
+        offsetFromEdge = setback + 1.8f;
+        buildingClearance = radius;
     }
 
     IEnumerator Stream()
@@ -212,6 +322,8 @@ public class LiveCityStreamer : MonoBehaviour
         maxWalkers = CrowdPerformancePolicy.ClampWalkerBudget(
             Mathf.Min(maxWalkers <= 0 ? tierBudget : maxWalkers, tierBudget),
             CrowdPerformancePolicy.MaxAmbientWalkers);
+        maxProps = StreetscapePolicy.ForDevice(maxProps, Application.isMobilePlatform);
+        maxScatterProps = StreetscapePolicy.ForDevice(maxScatterProps, Application.isMobilePlatform);
 
         while (enabled)
         {
@@ -222,7 +334,7 @@ public class LiveCityStreamer : MonoBehaviour
             if (index != roads.SurfaceIndex)
             {
                 foreach (var item in active.Values) if (item.go != null) Destroy(item.go);
-                active.Clear(); walkerItems.Clear(); swaying.Clear();
+                active.Clear(); walkerItems.Clear(); swaying.Clear(); grid.Clear();
                 scatterCells.Clear(); triangles = walkers = 0;
                 index = roads.SurfaceIndex;
             }
@@ -244,7 +356,7 @@ public class LiveCityStreamer : MonoBehaviour
         foreach (var pair in active)
             if (FlatDistanceSquared(pair.Value.center, player) > Mathf.Max(loadRadius + 30f, unloadRadius) * Mathf.Max(loadRadius + 30f, unloadRadius)
                 || (pair.Value.entry.kind == LiveCityCatalog.Kind.Pedestrian && FlatDistanceSquared(pair.Value.center, player) > walkerRetireSqr)
-                || buildings.OverlapsBuilding(pair.Value.center, pair.Value.radius))
+                || buildings.OverlapsBuilding(pair.Value.center, pair.Value.footprint))
                 remove.Add(pair.Key);
         foreach (var key in remove)
         {
@@ -252,6 +364,7 @@ public class LiveCityStreamer : MonoBehaviour
             triangles -= item.entry.triangles;
             if (item.entry.kind == LiveCityCatalog.Kind.Pedestrian) walkers--;
             Forget(item);
+            Untrack(item);
             Destroy(item.go); active.Remove(key);
         }
         var candidates = new List<Candidate>();
@@ -302,13 +415,12 @@ public class LiveCityStreamer : MonoBehaviour
             float scale = ScaleFor(candidate.seed, entry.kind);
             float radius = Mathf.Max(.4f, new Vector2(entry.bounds.extents.x, entry.bounds.extents.z).magnitude) * scale;
             Vector3 right = Vector3.Cross(Vector3.up, candidate.direction);
-            // A street light's bounds include its cantilever arm, which reaches over
-            // the carriageway. Set the pole close to the kerb and let the arm span
-            // the road instead of pushing the whole model back by half its width.
-            float setback = entry.kind == LiveCityCatalog.Kind.StreetLight ? Mathf.Min(radius, .9f) : radius;
-            Vector3 position = candidate.center + right * candidate.side * (candidate.segment.halfWidth + setback + 1.8f);
+            KerbPlacement(entry.kind, radius, out float edgeOffset, out float wallClearance);
+            Vector3 position = candidate.center + right * candidate.side * (candidate.segment.halfWidth + edgeOffset);
             position.y = .08f;
-            if (!Clear(position, radius, buildings)) continue;
+            // A street tree's canopy may reach over the footway but not over the road.
+            float roadClearance = entry.kind == LiveCityCatalog.Kind.Tree ? Mathf.Min(radius, edgeOffset - .9f) : radius;
+            if (!Clear(position, roadClearance, wallClearance, buildings)) continue;
             if (walking)
             {
                 bool clear = true;
@@ -317,7 +429,7 @@ public class LiveCityStreamer : MonoBehaviour
                 // enough for the short ambient walk cycle and keeps a walker from
                 // being rejected by a tree two sample steps away.
                 for (int step = -2; step <= 2; step++)
-                    if (!Clear(position + candidate.direction * step, radius, buildings)) { clear = false; break; }
+                    if (!Clear(position + candidate.direction * step, radius, radius, buildings)) { clear = false; break; }
                 if (!clear)
                 {
                     entry = SelectVegetationEntry(candidate.seed);
@@ -325,18 +437,18 @@ public class LiveCityStreamer : MonoBehaviour
                     walking = false;
                     scale = ScaleFor(candidate.seed, entry.kind);
                     radius = Mathf.Max(.4f, new Vector2(entry.bounds.extents.x, entry.bounds.extents.z).magnitude) * scale;
+                    // The walker's spot is on the footway; a tree there belongs on the trunk line.
+                    KerbPlacement(entry.kind, radius, out edgeOffset, out wallClearance);
+                    position = candidate.center + right * candidate.side * (candidate.segment.halfWidth + edgeOffset);
+                    position.y = .08f;
+                    roadClearance = entry.kind == LiveCityCatalog.Kind.Tree ? Mathf.Min(radius, edgeOffset - .9f) : radius;
+                    if (!Clear(position, roadClearance, wallClearance, buildings)) continue;
                 }
             }
-            bool space = true;
-            foreach (var item in active.Values)
-            {
-                // A walker may pass a tree or bench on the pavement. Only keep
-                // walkers from overlapping each other; vegetation keeps its full
-                // clearance from every prop.
-                if (walking && item.entry.kind != LiveCityCatalog.Kind.Pedestrian) continue;
-                if (FlatDistanceSquared(position, item.center) < Mathf.Pow(radius + item.radius + (walking ? 0.2f : 0.8f), 2)) { space = false; break; }
-            }
-            if (!space) continue;
+            // A walker may pass a tree or bench on the pavement. Only keep walkers
+            // from overlapping each other; vegetation keeps its full clearance from
+            // every prop.
+            if (Crowded(position, radius, walking ? 0.2f : 0.8f, walking)) continue;
             Vector3 towardRoad = -right * candidate.side;
             Quaternion rotation = Quaternion.LookRotation(towardRoad);
             if (entry.kind == LiveCityCatalog.Kind.Tree || entry.kind == LiveCityCatalog.Kind.Plant || entry.kind == LiveCityCatalog.Kind.Rock)
@@ -372,8 +484,10 @@ public class LiveCityStreamer : MonoBehaviour
             StreetTextureLibrary.Decorate(go, entry.kind, candidate.seed);
             ApplySceneryLod(go, entry);
             var spawned = new Spawned { go = go, entry = entry, center = position,
-                direction = candidate.direction, rotation = rotation, radius = radius, phase = (candidate.seed % 1000) * .01f };
+                direction = candidate.direction, rotation = rotation, radius = radius, phase = (candidate.seed % 1000) * .01f,
+                footprint = walking ? radius : wallClearance, walkRadius = WalkRadiusFor(entry.kind, radius) };
             active[(candidate.segment, candidate.sample, candidate.side)] = spawned;
+            Track(spawned);
             triangles += entry.triangles;
             if (walking) { walkers++; walkerItems.Add(spawned); }
             else RegisterSwaying(spawned);
@@ -400,11 +514,8 @@ public class LiveCityStreamer : MonoBehaviour
                 deepPosition.y = .08f;
                 depth += secondRowOffset + deepRadius * .5f;
                 int deepKey = candidate.sample + SecondRowKeyOffset * (deepRow + 1);
-                if (active.ContainsKey((candidate.segment, deepKey, candidate.side)) || !Clear(deepPosition, deepRadius, buildings)) break;
-                bool deepSpace = true;
-                foreach (var item in active.Values)
-                    if (FlatDistanceSquared(deepPosition, item.center) < Mathf.Pow(deepRadius + item.radius + .8f, 2)) { deepSpace = false; break; }
-                if (!deepSpace) break;
+                if (active.ContainsKey((candidate.segment, deepKey, candidate.side)) || !Clear(deepPosition, deepRadius, deepRadius, buildings)) break;
+                if (Crowded(deepPosition, deepRadius, .8f, false)) break;
                 Quaternion deepRotation = Quaternion.Euler(0, deepSeed % 360, 0);
                 var deepGo = Instantiate(deep.prefab, deepPosition, deepRotation, transform);
                 foreach (var renderer in deepGo.GetComponentsInChildren<Renderer>(true))
@@ -412,8 +523,10 @@ public class LiveCityStreamer : MonoBehaviour
                 deepGo.transform.localScale = Vector3.one * deepScale;
                 ImportedFoliageVariation.Apply(deepGo, deep.kind, deepSeed);
                 var deepSpawned = new Spawned { go = deepGo, entry = deep, center = deepPosition,
-                    direction = candidate.direction, rotation = deepRotation, radius = deepRadius, phase = (deepSeed % 1000) * .01f };
+                    direction = candidate.direction, rotation = deepRotation, radius = deepRadius, phase = (deepSeed % 1000) * .01f,
+                    footprint = deepRadius, walkRadius = WalkRadiusFor(deep.kind, deepRadius) };
                 active[(candidate.segment, deepKey, candidate.side)] = deepSpawned;
+                Track(deepSpawned);
                 triangles += deep.triangles;
                 RegisterSwaying(deepSpawned);
                 if (++placedThisFrame >= Mathf.Max(1, instancesPerFrame)) { placedThisFrame = 0; yield return null; }
@@ -510,11 +623,8 @@ public class LiveCityStreamer : MonoBehaviour
                 float scale = ScaleFor(seed, entry.kind);
                 float radius = Mathf.Max(.4f, new Vector2(entry.bounds.extents.x, entry.bounds.extents.z).magnitude) * scale;
                 // A scattered prop belongs on open ground, never on asphalt or in a building.
-                if (!Clear(position, radius, buildings)) continue;
-                bool space = true;
-                foreach (var item in active.Values)
-                    if (FlatDistanceSquared(position, item.center) < Mathf.Pow(radius + item.radius + .8f, 2)) { space = false; break; }
-                if (!space) continue;
+                if (!Clear(position, radius, radius, buildings)) continue;
+                if (Crowded(position, radius, .8f, false)) continue;
 
                 Quaternion rotation = Quaternion.Euler(0, seed % 360, 0);
                 var go = Instantiate(entry.prefab, position, rotation, transform);
@@ -524,8 +634,10 @@ public class LiveCityStreamer : MonoBehaviour
                 ImportedFoliageVariation.Apply(go, entry.kind, seed);
                 ApplySceneryLod(go, entry);
                 var scatteredItem = new Spawned { go = go, entry = entry, center = position, direction = Vector3.forward,
-                    rotation = rotation, radius = radius, phase = (seed % 1000) * .01f, scattered = true };
+                    rotation = rotation, radius = radius, phase = (seed % 1000) * .01f, scattered = true,
+                    footprint = radius, walkRadius = WalkRadiusFor(entry.kind, radius) };
                 active[(segment, slot, ScatterSide)] = scatteredItem;
+                Track(scatteredItem);
                 triangles += entry.triangles;
                 RegisterSwaying(scatteredItem);
                 scattered++;
@@ -554,11 +666,12 @@ public class LiveCityStreamer : MonoBehaviour
     Vector2Int ScatterCell(Vector3 point)
         => new Vector2Int(Mathf.FloorToInt(point.x / scatterCellSize), Mathf.FloorToInt(point.z / scatterCellSize));
 
-    bool Clear(Vector3 position, float radius, OSMBuildingMeshBuilder buildings)
+    bool Clear(Vector3 position, float roadRadius, float wallRadius, OSMBuildingMeshBuilder buildings)
     {
-        if (index.Contains(position, radius + .8f) || buildings.OverlapsBuilding(position, radius + .5f)) return false;
-        // Probe above the flat road ground; includes existing shelters and fuel props, not ground slabs.
-        return Physics.OverlapBoxNonAlloc(position + Vector3.up * 1.5f, new Vector3(radius, 1f, radius), overlaps,
+        if (index.Contains(position, roadRadius + .8f) || buildings.OverlapsBuilding(position, wallRadius + .5f)) return false;
+        // Probe above the flat road ground; includes existing shelters, fuel props
+        // and parked cars, not ground slabs. A street tree only needs its trunk clear.
+        return Physics.OverlapBoxNonAlloc(position + Vector3.up * 1.5f, new Vector3(wallRadius, 1f, wallRadius), overlaps,
             Quaternion.identity, ~0, QueryTriggerInteraction.Ignore) == 0;
     }
 

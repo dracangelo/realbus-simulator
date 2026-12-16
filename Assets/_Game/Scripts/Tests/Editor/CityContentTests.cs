@@ -31,6 +31,20 @@ public class CityContentTests
     public void TrafficModels_NamesClassifyIntoTheRightTrafficType(string name, AIVehicleController.VehicleType expected)
         => Assert.That(TrafficModelRules.ClassifyModel(name), Is.EqualTo(expected));
 
+    // The car downloads under 'unity models/cars': three drive, two are display pieces.
+    [TestCase("Suv_4x4", true, AIVehicleController.VehicleType.Car)]
+    [TestCase("Nissan_350Z", true, AIVehicleController.VehicleType.Car)]
+    [TestCase("Range Rover Sports 2018 (.FBX)", true, AIVehicleController.VehicleType.Car)]
+    [TestCase("Volkswagen+Beetle+1963+Exploded", false, AIVehicleController.VehicleType.Car)]
+    [TestCase("CAR+RUSTED", false, AIVehicleController.VehicleType.Car)]
+    public void TrafficModels_CarDownloadsThatCannotDriveAreLeftOut(string name, bool drivable, AIVehicleController.VehicleType expected)
+    {
+        Assert.That(TrafficModelRules.IsDrivableTrafficModel(name), Is.EqualTo(drivable),
+            drivable ? "an intact car belongs in traffic" : "an exploded view or a wreck must not drive");
+        Assert.That(TrafficModelRules.ClassifyModel(name), Is.EqualTo(expected),
+            "'Volkswagen' and 'Rover' must not read as a van");
+    }
+
     [Test]
     public void TrafficModels_EachClassHasAUsableRoadLength()
     {

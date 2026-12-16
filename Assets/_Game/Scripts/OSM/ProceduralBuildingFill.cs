@@ -5,14 +5,14 @@ using UnityEngine;
 /// <summary>Fictional roadside infill; kept separate from real map footprints.</summary>
 public class ProceduralBuildingFill : MonoBehaviour
 {
-    public float loadRadius = 560f;
-    public float unloadRadius = 760f;
+    public float loadRadius = StreetscapePolicy.InfillLoadRadius;
+    public float unloadRadius = StreetscapePolicy.InfillUnloadRadius;
     /// <summary>
     /// How many fictional buildings may stand at once. A block is filled until this runs
     /// out, and every cell that was cut short is walked again, so the number decides how
     /// far the built-up area reaches rather than where it stops.
     /// </summary>
-    public int maxBuildings = 3200;
+    public int maxBuildings = StreetscapePolicy.InfillBuildingBudget;
     /// <summary>
     /// Milliseconds of infill work one frame may spend placing buildings. The walk used to
     /// raise a single building per frame, which leaves a district looking half-built for the
@@ -92,7 +92,7 @@ public class ProceduralBuildingFill : MonoBehaviour
     [Header("Block shape")]
     [Tooltip("Gap between neighbours along the street. Frontages nearly touch, so a street reads as a continuous row instead of detached boxes.")]
     public float frontGap = 0.8f;
-    [Tooltip("Distance from the road edge to the first row's front face. The front row belongs on the pavement, not behind a yard.")]
+    [Tooltip("Smallest distance from the road edge to the first row's front face. Each road type widens it to its own verge (StreetscapePolicy.VergeFor) so trees, footways and parked cars have room in front of the row.")]
     public float kerbGap = 1.2f;
     [Tooltip("How many rows deep a block is filled. Filling stops early at the next street, a depot or a mapped footprint.")]
     [Range(1, 8)] public int rowsPerSide = 7;
@@ -111,7 +111,7 @@ public class ProceduralBuildingFill : MonoBehaviour
     [Tooltip("Approximate triangle budget for downloaded buildings at once. Keeps hero models from becoming the whole city.")]
     [Min(0)] public int importedTriangleBudget = 5000000;
 
-    struct Segment { public Vector3 a, b; public float width; public long id; public bool fill; }
+    struct Segment { public Vector3 a, b; public float width, verge; public long id; public bool fill; }
     readonly Dictionary<Vector2Int, List<Segment>> roads = new Dictionary<Vector2Int, List<Segment>>();
     readonly Dictionary<Vector2Int, List<GameObject>> cells = new Dictionary<Vector2Int, List<GameObject>>();
     readonly Dictionary<GameObject, Vector3> centers = new Dictionary<GameObject, Vector3>();
@@ -143,6 +143,7 @@ public class ProceduralBuildingFill : MonoBehaviour
         builder = GetComponent<OSMBuildingMeshBuilder>();
         while (builder != null && (!builder.buildingsBuilt || GPSManager.Instance == null || OSMLoader.Instance == null || !OSMLoader.Instance.dataLoaded))
             yield return null;
+        maxBuildings = StreetscapePolicy.ForDevice(maxBuildings, Application.isMobilePlatform);
         if (builder == null || !builder.enableProceduralFill)
         {
             // Nothing will ever be placed. Mark the stage ready so a city that
@@ -181,7 +182,8 @@ public class ProceduralBuildingFill : MonoBehaviour
             {
                 if (!data.nodeMap.TryGetValue(way.nodeRefs[i - 1], out var a) || !data.nodeMap.TryGetValue(way.nodeRefs[i], out var b)) continue;
                 var segment = new Segment { a = GPSManager.Instance.GpsToWorld(a.lat, a.lon), b = GPSManager.Instance.GpsToWorld(b.lat, b.lon),
-                    id = unchecked(way.id * 397 + i), width = way.GetRoadWidth(), fill = CanFillRoad(way.GetRoadType()) };
+                    id = unchecked(way.id * 397 + i), width = way.GetRoadWidth(), verge = StreetscapePolicy.VergeFor(way.GetRoadType()),
+                    fill = CanFillRoad(way.GetRoadType()) };
                 var min = Cell(Vector3.Min(segment.a, segment.b) - Vector3.one * 40f);
                 var max = Cell(Vector3.Max(segment.a, segment.b) + Vector3.one * 40f);
                 for (int x = min.x; x <= max.x; x++)
@@ -238,7 +240,9 @@ public class ProceduralBuildingFill : MonoBehaviour
                 if (!segment.fill) continue;
                 Vector3 direction = segment.b - segment.a; direction.y = 0;
                 float length = direction.magnitude;
-                if (length < 18f) continue;
+                // Short segments are the pieces of a curved street. Skipping them
+                // left a gap in the frontage at every bend.
+                if (length < 12f) continue;
                 direction /= length;
                 Vector3 right = Vector3.Cross(Vector3.up, direction);
                 uint segmentSeed = unchecked((uint)(segment.id * 131));
@@ -247,7 +251,7 @@ public class ProceduralBuildingFill : MonoBehaviour
                     // A block is filled row by row walking outward from the kerb. The walk
                     // stops as soon as a row meets the next street, a depot yard or a
                     // mapped footprint, because nothing behind that point can fit either.
-                    float rowOffset = segment.width * .5f + kerbGap + .05f;
+                    float rowOffset = segment.width * .5f + Mathf.Max(kerbGap, segment.verge) + .05f;
                     for (int row = 0; row < Mathf.Max(1, rowsPerSide); row++)
                     {
                         float rowDepth = 0f;
@@ -334,7 +338,7 @@ public class ProceduralBuildingFill : MonoBehaviour
         float halfAlong = width * .5f, halfAcross = depth * .5f;
         foreach (var segment in segments)
         {
-            float clearance = segment.width * .5f + kerbGap;
+            float clearance = segment.width * .5f + Mathf.Max(kerbGap, segment.verge);
             if (RectangleDistanceToSegment(center, along, halfAlong, halfAcross, segment.a, segment.b) >= clearance) continue;
 
             // A street running across the row is the end of the block, and nothing behind
@@ -353,7 +357,10 @@ public class ProceduralBuildingFill : MonoBehaviour
         float spacing = Mathf.Max(3f, minBuildingSpacing);
         foreach (var existing in Neighbours(center))
             if ((existing - center).sqrMagnitude < spacing * spacing) return false;
-        return !Physics.CheckBox(center + Vector3.up * 5f, new Vector3(radius, 4f, radius), Quaternion.identity, ~0, QueryTriggerInteraction.Ignore);
+        // The probe starts above car height: a car parked on the verge or passing
+        // traffic is not a reason to leave a hole in the block, but a shelter, a
+        // forecourt canopy or another building is.
+        return !Physics.CheckBox(center + Vector3.up * 5.6f, new Vector3(radius, 3.4f, radius), Quaternion.identity, ~0, QueryTriggerInteraction.Ignore);
     }
 
     /// <summary>

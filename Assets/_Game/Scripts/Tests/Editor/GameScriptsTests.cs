@@ -263,7 +263,7 @@ public class GameScriptsTests
 
         var result = MissionResult.Generate(route);
 
-        Assert.That(result.routeName, Is.EqualTo("NBO CBD - Westlands"));
+        Assert.That(result.routeName, Is.EqualTo("CBD - Westlands"));
         Assert.That(result.totalScore, Is.EqualTo(85f));
         Assert.That(result.starRating, Is.EqualTo(4));
         Assert.That(result.punctualityScore, Is.EqualTo(90f));
@@ -1134,7 +1134,7 @@ public class GameScriptsTests
         var stop = new BusStopData();
 
         Assert.That(route.routeNumber, Is.EqualTo("NBO-1"));
-        Assert.That(route.routeName, Is.EqualTo("NBO CBD - Westlands"));
+        Assert.That(route.routeName, Is.EqualTo("CBD - Westlands"));
         Assert.That(route.baseFare, Is.EqualTo(50f));
         Assert.That(stop.waitTimeSeconds, Is.EqualTo(10f));
     }

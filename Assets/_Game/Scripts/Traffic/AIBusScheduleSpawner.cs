@@ -6,7 +6,7 @@ public class AIBusScheduleSpawner : MonoBehaviour
     [System.Serializable]
     public class ScheduledAIBusRoute
     {
-        public string routeName = "NBO Ambient Service";
+        public string routeName = "Ambient Service";
         public AIRoadGraph graph;
         public int[] nodeSequence;
         public bool useRandomGeneratedNodes = false;

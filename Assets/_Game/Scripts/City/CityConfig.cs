@@ -131,13 +131,13 @@ public class CityConfig : ScriptableObject
                 : System.Array.Empty<BusRoute>();
         }
 
-        // City packs (and pre-existing runtime routes) can predate the NBO naming
-        // rule. Normalise them at the moment they enter the runtime city, so every
-        // picker/HUD/import path sees the same code even for an old config.
+        // City packs (and pre-existing runtime routes) can predate the naming rule.
+        // Normalise them as they enter the runtime city: named by their end stops,
+        // numbered in this city's namespace.
         if (city.availableRoutes != null)
         {
             for (int i = 0; i < city.availableRoutes.Length; i++)
-                RouteNaming.Apply(city.availableRoutes[i]);
+                RouteNaming.Apply(city.availableRoutes[i], city.cityCode);
         }
     }
 

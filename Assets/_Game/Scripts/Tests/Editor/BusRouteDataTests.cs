@@ -108,7 +108,7 @@ public class BusRouteDataTests
         Assert.That(runtimeCity.maxLon, Is.GreaterThan(runtimeCity.minLon));
         Assert.That(runtimeCity.availableRoutes, Has.Length.EqualTo(1));
         Assert.That(runtimeCity.availableRoutes[0], Is.EqualTo(route));
-        Assert.That(runtimeCity.availableRoutes[0].routeName, Does.StartWith("NBO "));
-        Assert.That(runtimeCity.availableRoutes[0].routeNumber, Does.StartWith("NBO-"));
+        Assert.That(runtimeCity.availableRoutes[0].routeName, Is.EqualTo("Tutorial Loop"), "no city stamp on the name");
+        Assert.That(runtimeCity.availableRoutes[0].routeNumber, Is.EqualTo("TUT1-1"), "the code is in the route's own city");
     }
 }

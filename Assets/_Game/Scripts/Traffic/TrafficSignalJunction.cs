@@ -33,6 +33,23 @@ public class TrafficSignalJunction : MonoBehaviour
     public List<TrafficLight> axisB = new List<TrafficLight>();
 
     float clock;
+    float greenScale = 1f;
+    float pendingGreenScale = 1f;
+
+    /// <summary>True while a traffic officer is holding this junction (long phases).</summary>
+    public bool PoliceControlled { get; private set; }
+    float EffectiveGreen => greenSeconds * greenScale;
+
+    /// <summary>
+    /// An officer takes over (or hands back). The longer green only starts with the
+    /// next cycle: stretching a phase that is already running would jump the clock
+    /// straight past its amber.
+    /// </summary>
+    public void SetPoliceControl(bool controlled)
+    {
+        PoliceControlled = controlled;
+        pendingGreenScale = controlled ? RushHour.PoliceGreenScale : 1f;
+    }
 
     /// <summary>Phase shown by the junction right now. Exposed for diagnostics and tests.</summary>
     public Phase CurrentPhase { get; private set; }
@@ -41,13 +58,19 @@ public class TrafficSignalJunction : MonoBehaviour
     void Start()
     {
         clock = Mathf.Max(0f, startOffsetSeconds);
-        Apply(PhaseAt(clock, greenSeconds, amberSeconds, allRedSeconds));
+        Apply(PhaseAt(clock, EffectiveGreen, amberSeconds, allRedSeconds));
     }
 
     void Update()
     {
         clock += Time.deltaTime;
-        var phase = PhaseAt(clock, greenSeconds, amberSeconds, allRedSeconds);
+        var phase = PhaseAt(clock, EffectiveGreen, amberSeconds, allRedSeconds);
+        if (phase != CurrentPhase && phase == Phase.AxisAGreen && !Mathf.Approximately(pendingGreenScale, greenScale))
+        {
+            // A new cycle is starting: the right moment to change the phase length.
+            greenScale = pendingGreenScale;
+            clock = 0f;
+        }
         // Writing every lamp every frame would allocate a property block per lens
         // for a state that only changes a few times a minute.
         if (phase != CurrentPhase) Apply(phase);
@@ -66,7 +89,7 @@ public class TrafficSignalJunction : MonoBehaviour
 
         startOffsetSeconds = Mathf.Max(0f, offsetSeconds);
         clock = startOffsetSeconds;
-        Apply(PhaseAt(clock, greenSeconds, amberSeconds, allRedSeconds));
+        Apply(PhaseAt(clock, EffectiveGreen, amberSeconds, allRedSeconds));
     }
 
     /// <summary>Applies a phase immediately, without waiting for the clock. Used when restoring a junction's state.</summary>
@@ -94,6 +117,9 @@ public class TrafficSignalJunction : MonoBehaviour
             light.SetState(state);
         }
     }
+
+    /// <summary>Traffic lights on one axis, for placing an officer beside a pole.</summary>
+    public TrafficLight FirstPole => axisA != null && axisA.Count > 0 ? axisA[0] : axisB != null && axisB.Count > 0 ? axisB[0] : null;
 
     /// <summary>Length of a full both-axes cycle. Pure, so the phase plan is testable.</summary>
     public static float CycleLength(float green, float amber, float allRed)

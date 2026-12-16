@@ -159,14 +159,18 @@ public class MissionResultUI : MonoBehaviour
         }
         if (!midShift)
         {
-            if (shiftDetailText) shiftDetailText.text = string.Empty;
+            if (shiftDetailText) shiftDetailText.text = ViolationLog(result, 3);
             if (breakButton) breakButton.gameObject.SetActive(false);
             return;
         }
 
         if (shiftDetailText)
-            shiftDetailText.text = BetweenTripsLine(shift.scheduledBreakDue, shift.breaksTaken > 0 && !shift.scheduledBreakDue && shift.routesCompleted >= shift.breakAfterTrip,
+        {
+            string next = BetweenTripsLine(shift.scheduledBreakDue, shift.breaksTaken > 0 && !shift.scheduledBreakDue && shift.routesCompleted >= shift.breakAfterTrip,
                 shift.CurrentTripNumber, shift.plannedRouteCount, shift.breakAfterTrip);
+            string log = ViolationLog(result, 2);
+            shiftDetailText.text = string.IsNullOrEmpty(log) ? next : next + "\n" + log;
+        }
         if (breakButton)
         {
             bool showButton = shift.scheduledBreakDue || shift.routesCompleted == shift.breakAfterTrip;
@@ -179,6 +183,50 @@ public class MissionResultUI : MonoBehaviour
                 breakButtonText.color = shift.scheduledBreakDue ? UITheme.Background : UITheme.TextMuted;
             }
         }
+    }
+
+    /// <summary>
+    /// The trip's violations for the debrief, one line per kind, worst first:
+    /// "Speeding ×2   58 km/h in a 50 zone, over by 8   −9 pts". Kinds past
+    /// <paramref name="maxLines"/> are folded into a last "+N more" line. A clean
+    /// trip says so.
+    /// </summary>
+    public static string ViolationLog(MissionResult result, int maxLines)
+    {
+        if (result == null || maxLines <= 0) return string.Empty;
+        if (result.violationLog == null || result.violationLog.Count == 0)
+            return result.totalViolations > 0 ? result.violationSummary : "Clean drive: no traffic violations.";
+
+        var groups = new System.Collections.Generic.List<(string label, int count, float points, ViolationLogEntry worst)>();
+        foreach (var entry in result.violationLog)
+        {
+            if (entry == null) continue;
+            int at = groups.FindIndex(g => g.label == entry.label);
+            if (at < 0) { groups.Add((entry.label, 1, entry.penalty, entry)); continue; }
+            var group = groups[at];
+            groups[at] = (group.label, group.count + 1, group.points + entry.penalty,
+                entry.penalty > group.worst.penalty ? entry : group.worst);
+        }
+        groups.Sort((a, b) => b.points.CompareTo(a.points));
+
+        var lines = new System.Text.StringBuilder();
+        int shown = groups.Count > maxLines ? maxLines - 1 : groups.Count;
+        for (int i = 0; i < shown; i++)
+        {
+            var group = groups[i];
+            if (i > 0) lines.Append('\n');
+            string detail = group.worst.description ?? string.Empty;
+            if (detail.Length > 58) detail = detail.Substring(0, 57) + "...";
+            lines.Append($"{group.label} ×{group.count}<pos=24%>{detail}<pos=86%>−{group.points:0} pts");
+        }
+        if (shown < groups.Count)
+        {
+            int more = 0; float points = 0f;
+            for (int i = shown; i < groups.Count; i++) { more += groups[i].count; points += groups[i].points; }
+            if (lines.Length > 0) lines.Append('\n');
+            lines.Append($"+{more} more<pos=86%>−{points:0} pts");
+        }
+        return lines.ToString();
     }
 
     /// <summary>Two buttons side by side, or three in a row when the break button shows.</summary>
@@ -345,7 +393,10 @@ public class MissionResultUI : MonoBehaviour
         {
             xpText.text = result.isShiftSummary
                 ? ShiftStatusLine(result)
-                : $"{(result.scenarioObjectivePassed ? "OBJ OK" : "OBJ MISSED")}  •  {result.scenarioObjectiveStatus}  •  +{result.xpEarned} XP  •  {result.violationSummary}  •  Rep {result.driverReputationRating:F0}";
+                : $"{(result.scenarioObjectivePassed ? "OBJ OK" : "OBJ MISSED")}  •  {result.scenarioObjectiveStatus}  •  +{result.xpEarned} XP" +
+                  (result.violationXpDeducted > 0 ? $" (−{result.violationXpDeducted} for violations)" : string.Empty) +
+                  $"  •  Rep {result.driverReputationRating:F0}" +
+                  (result.violationReputationCost > 0.05f ? $" (−{result.violationReputationCost:0.#})" : string.Empty);
             xpText.color = UITheme.TertiaryDim;
             xpText.font = UITheme.GetFont(UITheme.FontWeight.Bold);
         }

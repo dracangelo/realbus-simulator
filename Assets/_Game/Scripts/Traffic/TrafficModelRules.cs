@@ -31,6 +31,18 @@ public static class TrafficModelRules
     }
 
     /// <summary>
+    /// False for a download that is a car but cannot drive as one: an exploded
+    /// assembly view has its panels floating apart, and a rusted or wrecked shell
+    /// reads as a breakdown, not as moving traffic. These are matched on the file
+    /// name because that is all the importer knows before it has loaded the model.
+    /// </summary>
+    public static bool IsDrivableTrafficModel(string modelName)
+    {
+        string name = string.IsNullOrWhiteSpace(modelName) ? string.Empty : modelName.ToLowerInvariant();
+        return !Contains(name, "exploded", "rusted", "rusty", "wreck", "wrecked", "burnt", "destroyed", "damaged");
+    }
+
+    /// <summary>
     /// The class a model name implies, matched on the words vehicle packs actually
     /// use in their file names.
     /// </summary>

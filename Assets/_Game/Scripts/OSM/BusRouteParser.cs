@@ -153,9 +153,9 @@ public static class BusRouteParser
             ? name
             : (string.IsNullOrEmpty(parsed.routeRef) ? "Bus Route" : $"Route {parsed.routeRef}");
 
-        // Every route leaves the parser in the NBO namespace. The importer and
-        // the editor both call the same helper, so an OSM ref of "8" becomes
-        // "NBO-8" exactly once rather than once per pipeline stage.
+        // The parser does not know the city, so the code takes the default
+        // namespace here; RouteNaming.Apply moves it into the route's own city
+        // and names the route by its end stops once the stops are attached.
         parsed.routeRef = RouteNaming.NormalizeCode(
             parsed.routeRef, parsed.osmRelationId > 0 ? "OSM" + parsed.osmRelationId : null);
         parsed.routeName = RouteNaming.NormalizeName(parsed.routeName);

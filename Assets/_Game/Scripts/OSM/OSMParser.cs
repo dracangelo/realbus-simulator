@@ -114,6 +114,12 @@ public static class OSMParser
             for (int i = 0; i < response.elements.Count; i++)
             {
                 var elem = response.elements[i];
+                if (elem != null && elem.type == "relation")
+                {
+                    var restriction = ReadRestriction(elem);
+                    if (restriction != null) data.restrictions.Add(restriction);
+                    continue;
+                }
                 if (elem == null || elem.type != "way" || elem.geometry == null || elem.geometry.Count < 2)
                     continue;
 
@@ -148,6 +154,15 @@ public static class OSMParser
         }
 
         return data;
+    }
+
+    static OSMTurnRestriction ReadRestriction(OverpassResponse.Element elem)
+    {
+        if (elem.tags == null || elem.members == null) return null;
+        var members = new List<(string type, long id, string role)>(elem.members.Count);
+        foreach (var member in elem.members)
+            if (member != null) members.Add((member.type, member.@ref, member.role));
+        return OSMTurnRestriction.FromRelation(elem.id, elem.tags, members);
     }
 
     public static BusStopData[] ParseStopsJson(string json, double originLat, double originLon, int maxStops = 12)

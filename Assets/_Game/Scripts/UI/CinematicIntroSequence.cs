@@ -487,11 +487,8 @@ public class CinematicIntroSequence : MonoBehaviour
         if (onService)
         {
             title = RouteNaming.DisplayCode(route);
-            string name = RouteNaming.NormalizeName(route.routeName);
-            // The normaliser adds the city prefix; the title already carries the code,
-            // so drop the repeated prefix instead of printing "NBO-8  NBO CBD - Westlands".
-            if (name.StartsWith(RouteNaming.CityPrefix + " ", System.StringComparison.Ordinal))
-                name = name.Substring(RouteNaming.CityPrefix.Length + 1);
+            // The title carries the code; the subtitle is where the service runs.
+            string name = string.IsNullOrWhiteSpace(route.routeName) ? string.Empty : RouteNaming.NormalizeName(route.routeName);
             subtitle = string.IsNullOrWhiteSpace(name) ? "DEPOT DEPARTURE" : name.ToUpperInvariant();
             return;
         }

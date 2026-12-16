@@ -316,6 +316,74 @@ public static class DriverBehaviour
         _ => 2f,
     };
 
+    // ── Passing a stopped bus or matatu ─────────────────────────────────────
+
+    /// <summary>Seconds a driver sits behind a stopped bus before going round it.</summary>
+    public static float PassStoppedPatienceSeconds(DriverProfile driver) => driver.temperament switch
+    {
+        DriverTemperament.Cautious => 9f,
+        DriverTemperament.Relaxed => 5f,
+        DriverTemperament.Assertive => 3f,
+        _ => 1.5f,
+    };
+
+    /// <summary>
+    /// Clear oncoming road needed ahead to go round a stopped vehicle: the length of
+    /// the pass itself, plus the distance an oncoming car covers while this car is
+    /// out of its lane (moving across, alongside, and back). An aggressive driver
+    /// accepts a gap a cautious one would not. Metres.
+    /// </summary>
+    public static float OncomingClearanceMeters(DriverProfile driver, float passLengthMeters,
+        float passSpeedMs, float oncomingSpeedMs)
+    {
+        float margin = driver.temperament switch
+        {
+            DriverTemperament.Cautious => 1.35f,
+            DriverTemperament.Relaxed => 1.1f,
+            DriverTemperament.Assertive => 0.9f,
+            _ => 0.7f,
+        };
+        float outOfLaneSeconds = Mathf.Max(0f, passLengthMeters) / Mathf.Max(1f, passSpeedMs) + 2.5f;
+        return Mathf.Max(0f, passLengthMeters) + outOfLaneSeconds * Mathf.Max(0f, oncomingSpeedMs) * margin;
+    }
+
+    /// <summary>
+    /// Road length a pass needs: the gap to the stopped vehicle, its length and this
+    /// car's, and room to pull back in ahead of it. Metres.
+    /// </summary>
+    public static float PassLengthMeters(float gapMeters, float obstructionLength, float ownLength)
+        => Mathf.Max(0f, gapMeters) + Mathf.Max(1f, obstructionLength) + Mathf.Max(1f, ownLength) + 6f;
+
+    /// <summary>
+    /// Lateral shift from this car's lane line onto the first oncoming lane of a
+    /// two-way road, given this link's lane offsets (signed, same frame).
+    /// </summary>
+    public static float OncomingLaneShift(float ownLaneOffset, float innerLaneOffset)
+        => -ownLaneOffset - innerLaneOffset;
+
+    // ── Signalling ───────────────────────────────────────────────────────────
+
+    /// <summary>Signed turn at a junction: positive to the right, negative to the left, degrees.</summary>
+    public static float SignedTurnAngle(Vector3 incoming, Vector3 outgoing)
+    {
+        incoming.y = 0f; outgoing.y = 0f;
+        if (incoming.sqrMagnitude < 1e-4f || outgoing.sqrMagnitude < 1e-4f) return 0f;
+        return Vector3.SignedAngle(incoming, outgoing, Vector3.up);
+    }
+
+    /// <summary>
+    /// The indicator a driver shows: a lane change under way wins (toward the new
+    /// line), otherwise a real turn at the coming junction once close enough to
+    /// matter. -1 left, 1 right, 0 none.
+    /// </summary>
+    public static int SignalFor(float lateralMoveMeters, float signedTurnDegrees, float metersToJunction, float speedKmh)
+    {
+        if (Mathf.Abs(lateralMoveMeters) > 0.3f) return lateralMoveMeters > 0f ? 1 : -1;
+        if (Mathf.Abs(signedTurnDegrees) < 30f) return 0;
+        float signalFrom = Mathf.Max(30f, speedKmh / 3.6f * 3f);
+        return metersToJunction <= signalFrom ? (signedTurnDegrees > 0f ? 1 : -1) : 0;
+    }
+
     /// <summary>Whether a driver stuck behind the bus has run out of patience.</summary>
     public static bool ShouldHonk(DriverProfile driver, float secondsStuck)
         => !float.IsInfinity(driver.hornPatienceSeconds) && secondsStuck >= driver.hornPatienceSeconds;

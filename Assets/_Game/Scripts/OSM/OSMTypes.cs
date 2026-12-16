@@ -275,6 +275,8 @@ public class OSMData
 {
     public List<OSMNode> nodes = new List<OSMNode>();
     public List<OSMWay> ways = new List<OSMWay>();
+    /// <summary>Turn restriction relations downloaded with the roads; empty for an older download.</summary>
+    public List<OSMTurnRestriction> restrictions = new List<OSMTurnRestriction>();
     [System.NonSerialized] public Dictionary<long, OSMNode> nodeMap = new Dictionary<long, OSMNode>();
     [System.NonSerialized] public Dictionary<long, int> roadNodeUseCounts = new Dictionary<long, int>();
     [System.NonSerialized] public HashSet<long> intersectionNodeIds = new HashSet<long>();

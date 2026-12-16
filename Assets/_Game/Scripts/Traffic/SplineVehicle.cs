@@ -77,6 +77,10 @@ public class SplineVehicle : MonoBehaviour
     /// it as drift.
     /// </summary>
     public bool IsChangingLane => IsOvertaking || Mathf.Abs(laneShift) > .05f;
+    /// <summary>Indicator: -1 left, 1 right, 0 none. Read by the traffic lamps.</summary>
+    public int TurnSignal { get; private set; }
+    float signalHoldTimer;
+    int heldSignal;
     public static void NotifyEmergency(Vector3 source, float radius, float seconds)
     {
         foreach (var vehicle in ActiveSplineVehicles)
@@ -227,6 +231,8 @@ public class SplineVehicle : MonoBehaviour
         float distanceToJunction = Vector3.Distance(transform.position, nodeB);
         float desired = roadGraph.GetSpeedLimitKmh(currentNodeIndex, targetNodeIndex) *
                         DriverBehaviour.ClampSpeedFactor(desiredSpeedFactor);
+        if (vehicleType != AIVehicleController.VehicleType.Emergency)
+            desired *= RushHour.SpeedFactor(RushHour.Volume);
         // Slow for the exit this car has already planned, not the shallowest exit
         // the junction happens to offer.
         int plannedNext = cachedPath.Count > 0 ? cachedPath.Peek() : -1;
@@ -243,6 +249,14 @@ public class SplineVehicle : MonoBehaviour
         UpdateLaneIntent(desired, dt);
         laneShift = AIVehicleController.StepLaneChange(laneShift, laneShiftTarget,
             laneChangeMetersPerSecond, dt);
+
+        float signedTurn = roadGraph.IsValidNode(plannedNext)
+            ? DriverBehaviour.SignedTurnAngle(nodeB - nodeA, roadGraph.GetNodePosition(plannedNext) - nodeB)
+            : 0f;
+        int signal = DriverBehaviour.SignalFor(laneShiftTarget - laneShift, signedTurn, distanceToJunction, speedKmh);
+        if (signal != 0) { heldSignal = signal; signalHoldTimer = .8f; }
+        else if (signalHoldTimer > 0f) { signalHoldTimer -= dt; signal = heldSignal; }
+        TurnSignal = signal;
 
         // The same lane line as the near-field controller: a lane point at each
         // end of this link, and a lookahead on it, so a low-detail car also stays in
