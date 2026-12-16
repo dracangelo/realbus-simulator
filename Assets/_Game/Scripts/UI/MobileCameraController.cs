@@ -35,6 +35,55 @@ public class MobileCameraController : MonoBehaviour
     Quaternion targetLocalRotation;
     float baseFieldOfView;
     Bounds busLocalBounds;
+    // A tapped dashboard control pulls the cockpit view toward it for a moment.
+    Vector3 nudgeTarget;
+    float nudgeStartedAt = -10f;
+    public const float NudgeRiseSeconds = 0.18f, NudgeHoldSeconds = 0.3f, NudgeFallSeconds = 0.5f, NudgePeak = 0.35f;
+
+    /// <summary>The bus this camera follows.</summary>
+    public BusController BoundBus => bus;
+
+    /// <summary>
+    /// The cockpit eye in the bus's local space, whatever view is active. The
+    /// dashboard mounts its switch panel relative to this.
+    /// </summary>
+    public bool TryGetCockpitEye(out Vector3 localPosition, out Quaternion localRotation)
+    {
+        localPosition = Vector3.zero; localRotation = Quaternion.identity;
+        if (bus == null) return false;
+        float height = Mathf.Max(2.8f, busLocalBounds.size.y);
+        float length = Mathf.Max(7f, busLocalBounds.size.z);
+        float front = busLocalBounds.max.z;
+        localPosition = CockpitEyeLocal(busLocalBounds);
+        localRotation = RotationTowardCockpitRoad(localPosition, front, length, height);
+        return true;
+    }
+
+    static Vector3 CockpitEyeLocal(Bounds bounds)
+    {
+        float width = Mathf.Max(2.2f, bounds.size.x);
+        float height = Mathf.Max(2.8f, bounds.size.y);
+        float length = Mathf.Max(7f, bounds.size.z);
+        return new Vector3(-width * .22f, bounds.min.y + height * .53f, bounds.max.z - length * .115f);
+    }
+
+    /// <summary>Briefly turns the cockpit view toward a point (a tapped switch).</summary>
+    public void NudgeToward(Vector3 worldPoint)
+    {
+        nudgeTarget = worldPoint;
+        nudgeStartedAt = Time.unscaledTime;
+    }
+
+    /// <summary>How far the view is turned toward the nudge target, by seconds since the tap.</summary>
+    public static float NudgeWeight(float secondsSinceTap)
+    {
+        if (secondsSinceTap < 0f) return 0f;
+        if (secondsSinceTap < NudgeRiseSeconds) return NudgePeak * Mathf.SmoothStep(0f, 1f, secondsSinceTap / NudgeRiseSeconds);
+        secondsSinceTap -= NudgeRiseSeconds;
+        if (secondsSinceTap < NudgeHoldSeconds) return NudgePeak;
+        secondsSinceTap -= NudgeHoldSeconds;
+        return secondsSinceTap < NudgeFallSeconds ? NudgePeak * (1f - Mathf.SmoothStep(0f, 1f, secondsSinceTap / NudgeFallSeconds)) : 0f;
+    }
     Coroutine binding;
     float nextBusLookupTime;
     readonly RaycastHit[] cameraHits = new RaycastHit[12];
@@ -315,7 +364,7 @@ public class MobileCameraController : MonoBehaviour
 
         if (CurrentPreset == BusCameraPreset.Cockpit)
         {
-            targetLocalPosition = new Vector3(-width * .22f, busLocalBounds.min.y + height * .53f, front - length * .115f);
+            targetLocalPosition = CockpitEyeLocal(busLocalBounds);
             targetLocalRotation = RotationTowardCockpitRoad(targetLocalPosition, front, length, height);
         }
         else if (CurrentPreset == BusCameraPreset.WideChase)
@@ -390,6 +439,13 @@ public class MobileCameraController : MonoBehaviour
         // Centrifugal chassis roll and acceleration pitch dynamics
         Quaternion cinematicDynamics = Quaternion.Euler(currentPitchTilt, 0f, currentChassisRoll);
         Quaternion targetRotation = effectiveHeading * targetLocalRotation * cinematicDynamics;
+        if (CurrentPreset == BusCameraPreset.Cockpit)
+        {
+            float nudge = NudgeWeight(Time.unscaledTime - nudgeStartedAt);
+            Vector3 toTarget = nudgeTarget - targetCamera.transform.position;
+            if (nudge > 0f && toTarget.sqrMagnitude > 0.0001f)
+                targetRotation = Quaternion.Slerp(targetRotation, Quaternion.LookRotation(toTarget, bus.transform.up), nudge);
+        }
 
         targetCamera.transform.rotation = immediate
             ? targetRotation

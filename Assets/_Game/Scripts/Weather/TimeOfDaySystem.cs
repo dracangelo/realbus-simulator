@@ -111,6 +111,19 @@ public class TimeOfDaySystem : MonoBehaviour
     }
 
     /// <summary>
+    /// The time of day the player sees: the sky clock when there is one, else the
+    /// timetable clock, else midday. Everything that should look busier at rush
+    /// hour and quieter after dark (traffic, passengers, pedestrians) reads this,
+    /// so a dark sky never comes with a rush-hour crowd.
+    /// </summary>
+    public static float WorldMinutes(float fallbackMinutes = 720f)
+    {
+        if (Instance != null) return Instance.currentTimeMinutes;
+        if (ScheduleManager.Instance != null) return ScheduleManager.Instance.currentTimeMinutes;
+        return fallbackMinutes;
+    }
+
+    /// <summary>
     /// Real seconds per game minute for a configured day length. A 120 minute day
     /// runs 5 seconds per game minute; falling back to 0 keeps the old explicit
     /// rate for scenes and tests that authored one.
@@ -274,11 +287,18 @@ public class TimeOfDaySystem : MonoBehaviour
 
         ApplyManagedLights(streetLights, ArtificialLightFactor, nightStreetLightIntensity);
         ApplyManagedLights(busHeadLights, ArtificialLightFactor, nightHeadlightIntensity);
-        ApplyManagedLights(busInteriorLights, ArtificialLightFactor, nightInteriorIntensity);
+        ApplyManagedLights(busInteriorLights, InteriorLightFactor(ArtificialLightFactor, InteriorLightOverride), nightInteriorIntensity);
         ApplyManagedObjects(streetLightObjects, IsNight);
         ApplyManagedObjects(busHeadLightObjects, IsNight);
-        ApplyManagedObjects(busInteriorLightObjects, IsNight);
+        ApplyManagedObjects(busInteriorLightObjects, InteriorLightOverride == 1 || (InteriorLightOverride < 0 && IsNight));
     }
+
+    /// <summary>The saloon light switch: -1 automatic (after dark), 0 off, 1 on.</summary>
+    public static int InteriorLightOverride = -1;
+
+    /// <summary>Saloon light level: the dusk factor on automatic, otherwise what the switch says.</summary>
+    public static float InteriorLightFactor(float artificialFactor, int switchOverride)
+        => switchOverride < 0 ? artificialFactor : switchOverride == 0 ? 0f : 1f;
 
     public static float ArtificialLightFactorFor(float sunElevationDegrees)
         => 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-6f, 6f, sunElevationDegrees));
@@ -343,7 +363,7 @@ public class TimeOfDaySystem : MonoBehaviour
         busInteriorLights = authoredLights.ToArray();
         // The scene may already be past Start when the selected bus is replaced.
         // Apply the current phase immediately so it never flashes on in daylight.
-        ApplyManagedLights(busInteriorLights, ArtificialLightFactor, nightInteriorIntensity);
+        ApplyManagedLights(busInteriorLights, InteriorLightFactor(ArtificialLightFactor, InteriorLightOverride), nightInteriorIntensity);
     }
 
     Light CreateCabinFillLight(Transform busRoot, string lightName, Vector3 localPosition)

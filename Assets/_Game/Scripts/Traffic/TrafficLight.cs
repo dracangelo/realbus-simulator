@@ -90,6 +90,7 @@ public class TrafficLight : MonoBehaviour
 
     void UpdateVisuals()
     {
+        NoteStateChange();
         ApplyColor(redLight, currentState == LightState.Red ? LitRed : Unlit);
         ApplyColor(greenLight, currentState == LightState.Green ? LitGreen : Unlit);
         ApplyColor(amberLight, currentState == LightState.Amber ? LitAmber : Unlit);
@@ -107,6 +108,22 @@ public class TrafficLight : MonoBehaviour
     }
 
     public bool IsRed() => currentState == LightState.Red;
+
+    // A junction re-applies the same state on every phase change (red stays red
+    // through the all-red and the cross street's green) and resets timeInState
+    // when it does, so drivers read the moment the lamp actually changed instead.
+    float stateChangedAt;
+    LightState stateChangedFrom = (LightState)(-1);
+
+    /// <summary>Seconds since the lamp last changed colour.</summary>
+    public float SecondsInState => Time.time - stateChangedAt;
+
+    void NoteStateChange()
+    {
+        if (stateChangedFrom == currentState) return;
+        stateChangedFrom = currentState;
+        stateChangedAt = Time.time;
+    }
     public bool IsGreen() => currentState == LightState.Green;
 
     void ApplyPhaseOffset()

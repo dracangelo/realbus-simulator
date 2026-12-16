@@ -31,7 +31,7 @@ public class LoadingScreenUI : MonoBehaviour
         "Use the kneeling suspension when serving accessible stops.",
         "A steady throttle saves fuel and reduces engine heat.",
         "Watch the schedule icon as well as its colour.",
-        "Press M to toggle the north-up minimap."
+        "Press M to toggle the route minimap."
     };
 
     public static LoadingScreenUI Instance { get; private set; }

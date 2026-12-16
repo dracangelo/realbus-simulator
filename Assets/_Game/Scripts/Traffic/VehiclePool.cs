@@ -403,6 +403,10 @@ public class VehiclePool : MonoBehaviour
     {
         if (pv == null || pv.go == null || pv.full == null || pv.spline == null)
             return false;
+        // A re-homed body is a different car with a different driver, picked for
+        // the time of day, so the street's temperament follows the clock.
+        ApplyDriver(pv.full, pv.spline, DriverBehaviour.Roll(Random.value, driverSeed++,
+            ClockMinutes(), pv.type));
         if (!TryPickSpawnLink(pv, out int startNode, out int targetNode, out int lane,
                 out float along01, avoidPlayerView))
             return false;
@@ -524,9 +528,8 @@ public class VehiclePool : MonoBehaviour
 
             var spline = go.GetComponent<SplineVehicle>();
             if (spline == null) spline = go.AddComponent<SplineVehicle>();
-            float driverFactor = RealismRules.SpeedFactor(i * 41 + (int)picked.type);
-            ai.desiredSpeedFactor = driverFactor;
-            spline.desiredSpeedFactor = driverFactor;
+            ApplyDriver(ai, spline, DriverBehaviour.Roll(Random.value, i * 41 + (int)picked.type,
+                ClockMinutes(), picked.type));
             spline.vehicleWidth = modelWidth;
             spline.vehicleLength = modelSize.y;
 
@@ -1164,17 +1167,49 @@ public class VehiclePool : MonoBehaviour
 
     public float GetTrafficDensityVolume()
     {
-        // Traffic follows the clock the player can actually see. TimeOfDaySystem
-        // tracks ScheduleManager during play, but it is also the clock a pinned
-        // (smoke) run holds still; reading the schedule alone locked density to
-        // whatever minute the schedule happened to start on, so the day curve
-        // never actually moved.
-        float now;
-        if (TimeOfDaySystem.Instance != null) now = TimeOfDaySystem.Instance.currentTimeMinutes;
-        else if (ScheduleManager.Instance != null) now = ScheduleManager.Instance.currentTimeMinutes;
-        else now = 12f * 60f;
-        return RealismRules.DailyTrafficVolume(now, morningPeakMinutes,
+        return RealismRules.DailyTrafficVolume(ClockMinutes(), morningPeakMinutes,
             eveningPeakMinutes, peakWidthMinutes);
+    }
+
+    /// <summary>
+    /// Traffic follows the clock the player can actually see. TimeOfDaySystem
+    /// tracks ScheduleManager during play, but it is also the clock a pinned
+    /// (smoke) run holds still; reading the schedule alone locked density to
+    /// whatever minute the schedule happened to start on, so the day curve
+    /// never actually moved.
+    /// </summary>
+    static float ClockMinutes() => TimeOfDaySystem.WorldMinutes();
+
+    int driverSeed = 7919;
+
+    /// <summary>Gives both tiers of one body the same driver.</summary>
+    void ApplyDriver(AIVehicleController ai, SplineVehicle spline, DriverProfile driver)
+    {
+        if (ai != null) { ai.driver = driver; ai.desiredSpeedFactor = driver.speedFactor; }
+        if (spline == null) return;
+        spline.driver = driver;
+        spline.desiredSpeedFactor = driver.speedFactor;
+        // The pool types the body through its full controller; the spline copy keeps its default.
+        if (applyBusHandling && ai != null && ai.vehicleType == AIVehicleController.VehicleType.Bus)
+            spline.desiredSpeedFactor = Mathf.Min(spline.desiredSpeedFactor, TrafficBusPolicy.MaxSplineCruiseFactor);
+    }
+
+    /// <summary>How many active (density-enabled) cars have each temperament. For the debug HUD and tuning.</summary>
+    public void GetDriverCounts(out int cautious, out int relaxed, out int assertive, out int aggressive)
+    {
+        cautious = relaxed = assertive = aggressive = 0;
+        for (int i = 0; i < pooled.Count; i++)
+        {
+            var pv = pooled[i];
+            if (pv == null || pv.full == null || !pv.enabledByDensity) continue;
+            switch (pv.full.driver.temperament)
+            {
+                case DriverTemperament.Cautious: cautious++; break;
+                case DriverTemperament.Relaxed: relaxed++; break;
+                case DriverTemperament.Assertive: assertive++; break;
+                default: aggressive++; break;
+            }
+        }
     }
 
     bool IsVehicleVisible(PooledVehicle pv)

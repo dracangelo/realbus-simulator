@@ -16,6 +16,8 @@ public class MissionResultUI : MonoBehaviour
     public TextMeshProUGUI cityRouteText;
     public TextMeshProUGUI totalScoreText;
     public TextMeshProUGUI starRatingText;
+    [Tooltip("Drawn stars. Used in place of starRatingText: the fonts have no star glyphs.")]
+    public StarRatingGraphic starRatingGraphic;
     public Image accentLine;
 
     [Header("Score Breakdown")]
@@ -30,6 +32,17 @@ public class MissionResultUI : MonoBehaviour
     public TextMeshProUGUI distanceText;
     public TextMeshProUGUI xpText;
     public Image xpFillImage;
+    [Tooltip("Fares, minus the depot refuel and the service, equals what the player keeps.")]
+    public TextMeshProUGUI earningsBreakdownText;
+
+    [Header("Shift")]
+    [Tooltip("Trip-by-trip table on the shift summary; the break prompt between trips.")]
+    public TextMeshProUGUI shiftDetailText;
+    public Button breakButton;
+    public TextMeshProUGUI breakButtonText;
+    public TextMeshProUGUI passengersCaption;
+    public TextMeshProUGUI fareCaption;
+    public TextMeshProUGUI distanceCaption;
 
     [Header("Buttons")]
     public Button playAgainButton;
@@ -40,6 +53,18 @@ public class MissionResultUI : MonoBehaviour
     Coroutine revealRoutine;
     XPBar runtimeXpBar;
     RankUpSequence rankUpSequence;
+
+    /// <summary>
+    /// The results screen. No scene has ever carried one, so finishing a route
+    /// only hid the HUD; this builds the panel at run time when none exists.
+    /// </summary>
+    public static MissionResultUI EnsureExists()
+    {
+        if (Instance != null) return Instance;
+        var existing = FindAnyObjectByType<MissionResultUI>();
+        if (existing != null) return existing;
+        return BuildRuntimePanel();
+    }
 
     void Awake()
     {
@@ -76,7 +101,8 @@ public class MissionResultUI : MonoBehaviour
         }
         if (playAgainButtonText)
         {
-            playAgainButtonText.text = "PLAY AGAIN";
+            // ShowResult may already have labelled it ("NEXT TRIP") before Start runs.
+            if (string.IsNullOrEmpty(playAgainButtonText.text)) playAgainButtonText.text = "PLAY AGAIN";
             playAgainButtonText.color = UITheme.Background;
             playAgainButtonText.font = UITheme.GetFont(UITheme.FontWeight.Bold);
             playAgainButtonText.characterSpacing = 3f;
@@ -105,7 +131,127 @@ public class MissionResultUI : MonoBehaviour
     {
         playAgainButton?.onClick.AddListener(OnPlayAgain);
         mainMenuButton?.onClick.AddListener(OnMainMenu);
+        breakButton?.onClick.AddListener(OnTakeBreak);
     }
+
+    void OnTakeBreak()
+    {
+        var shift = DriverShiftSystem.Instance;
+        if (shift == null || !shift.TakeScheduledBreak()) return;
+        RefreshShiftPanel(null);
+        SubtitleManager.EnsureExists().Show("Control", $"Enjoy your break. Trip {shift.CurrentTripNumber} is yours when you are back.", 4f);
+    }
+
+    /// <summary>
+    /// Between trips: what comes next and, when it is due, the break. The break
+    /// is the driver's choice; driving on without it is a drivers' hours breach.
+    /// </summary>
+    void RefreshShiftPanel(MissionResult result)
+    {
+        LayoutButtons(false);
+        var shift = DriverShiftSystem.Instance;
+        bool midShift = shift != null && shift.shiftActive && (result == null || !result.isShiftSummary);
+        if (result != null && result.isShiftSummary)
+        {
+            if (shiftDetailText) shiftDetailText.text = ShiftTripTable(result);
+            if (breakButton) breakButton.gameObject.SetActive(false);
+            return;
+        }
+        if (!midShift)
+        {
+            if (shiftDetailText) shiftDetailText.text = string.Empty;
+            if (breakButton) breakButton.gameObject.SetActive(false);
+            return;
+        }
+
+        if (shiftDetailText)
+            shiftDetailText.text = BetweenTripsLine(shift.scheduledBreakDue, shift.breaksTaken > 0 && !shift.scheduledBreakDue && shift.routesCompleted >= shift.breakAfterTrip,
+                shift.CurrentTripNumber, shift.plannedRouteCount, shift.breakAfterTrip);
+        if (breakButton)
+        {
+            bool showButton = shift.scheduledBreakDue || shift.routesCompleted == shift.breakAfterTrip;
+            breakButton.gameObject.SetActive(showButton);
+            LayoutButtons(showButton);
+            breakButton.interactable = shift.scheduledBreakDue;
+            if (breakButtonText)
+            {
+                breakButtonText.text = shift.scheduledBreakDue ? $"TAKE {DriverShiftSystem.BreakMinutes:0} MIN BREAK" : "BREAK TAKEN";
+                breakButtonText.color = shift.scheduledBreakDue ? UITheme.Background : UITheme.TextMuted;
+            }
+        }
+    }
+
+    /// <summary>Two buttons side by side, or three in a row when the break button shows.</summary>
+    void LayoutButtons(bool threeAcross)
+    {
+        float spread = threeAcross ? 310f : 170f;
+        Vector2 size = new Vector2(threeAcross ? 280f : 300f, 64f);
+        if (playAgainButton) { var r = playAgainButton.GetComponent<RectTransform>(); r.anchoredPosition = new Vector2(-spread, r.anchoredPosition.y); r.sizeDelta = size; }
+        if (mainMenuButton) { var r = mainMenuButton.GetComponent<RectTransform>(); r.anchoredPosition = new Vector2(spread, r.anchoredPosition.y); r.sizeDelta = size; }
+    }
+
+    /// <summary>The line between trips: the break, or what is next.</summary>
+    public static string BetweenTripsLine(bool breakDue, bool breakTaken, int nextTrip, int plannedTrips, int breakAfterTrip)
+    {
+        if (breakDue)
+            return $"Break due before trip {nextTrip}: {DriverShiftSystem.BreakMinutes:0} minutes off the bus. Driving on without it is a drivers' hours breach.";
+        if (breakTaken)
+            return $"Break taken. Trip {nextTrip} of {plannedTrips} next.";
+        return nextTrip <= breakAfterTrip
+            ? $"Trip {nextTrip} of {plannedTrips} next. Your break comes after trip {breakAfterTrip}."
+            : $"Trip {nextTrip} of {plannedTrips} next.";
+    }
+
+    /// <summary>"Trips KES 9,800  +  Shift allowance KES 1,300  =  KES 11,100".</summary>
+    public static string ShiftPayLine(MissionResult result)
+    {
+        if (result == null) return string.Empty;
+        int allowance = Mathf.Max(0, result.shiftAllowanceKES);
+        int trips = result.netEarningsKES - allowance;
+        return allowance > 0
+            ? $"Trips KES {trips:N0}  +  Shift allowance KES {allowance:N0}  =  KES {result.netEarningsKES:N0}"
+            : $"Trips KES {trips:N0}  •  no shift allowance (a missed trip or break forfeits it)";
+    }
+
+    /// <summary>"Incidents 1  •  Breaks 1/1  •  Bay: reversed in  •  Duty 1:22 of 1:15".</summary>
+    public static string ShiftStatusLine(MissionResult result)
+    {
+        if (result == null) return string.Empty;
+        int owed = result.shiftBreaksTaken + result.shiftMissedBreaks;
+        string breaks = owed == 0 ? "no break due" : $"Breaks {result.shiftBreaksTaken}/{owed}";
+        string bay = result.shiftBayOutcome == nameof(BayReturnOutcome.ReversedIn) ? "reversed in"
+            : result.shiftBayOutcome == nameof(BayReturnOutcome.NoseIn) ? "nose in"
+            : result.shiftBayOutcome == nameof(BayReturnOutcome.Missed) ? "MISSED"
+            : "not assessed";
+        float over = result.totalTimeMinutes - result.shiftDurationMinutes;
+        string duty = $"Duty {Hm(result.totalTimeMinutes)} of {Hm(result.shiftDurationMinutes)}" + (over >= 1f ? $" (+{over:0} min overtime)" : string.Empty);
+        return $"Incidents {result.shiftIncidentCount}  •  {breaks}  •  Bay: {bay}  •  {duty}";
+    }
+
+    static string Hm(float minutes)
+    {
+        int total = Mathf.Max(0, Mathf.RoundToInt(minutes));
+        return $"{total / 60}:{total % 60:00}";
+    }
+
+    /// <summary>One line per trip: route, punctuality, satisfaction, incidents, fuel, take-home.</summary>
+    public static string ShiftTripTable(MissionResult result)
+    {
+        if (result == null || result.shiftTrips == null || result.shiftTrips.Count == 0) return string.Empty;
+        var lines = new System.Text.StringBuilder();
+        for (int i = 0; i < result.shiftTrips.Count; i++)
+        {
+            var trip = result.shiftTrips[i];
+            if (i > 0) lines.Append('\n');
+            string name = string.IsNullOrWhiteSpace(trip.routeName) ? "Trip" : trip.routeName;
+            if (name.Length > 26) name = name.Substring(0, 25) + "...";
+            lines.Append($"{i + 1}  {name}<pos=40%>{trip.punctuality:0}% on time<pos=56%>{trip.satisfaction:0}% happy<pos=70%>{trip.incidents} inc<pos=79%>{trip.fuelLitres:0.0} L<pos=88%>KES {trip.netKES:N0}");
+        }
+        return lines.ToString();
+    }
+
+    /// <summary>Litres per 100 km, or 0 when no distance was driven.</summary>
+    public static float LitresPer100Km(float litres, float km) => km > 0.05f ? litres / km * 100f : 0f;
 
     public void ShowResult(MissionResult result, XPAwardResult awardResult = null)
     {
@@ -137,9 +283,9 @@ public class MissionResultUI : MonoBehaviour
         }
 
         // Star rating
-        if (starRatingText)
+        SetStars(0);
+        if (starRatingText && starRatingGraphic == null)
         {
-            starRatingText.text = "☆☆☆☆☆";
             starRatingText.color = UITheme.TertiaryDim;
             starRatingText.font = UITheme.GetFont(UITheme.FontWeight.Bold);
         }
@@ -154,6 +300,18 @@ public class MissionResultUI : MonoBehaviour
         SetBreakdown(efficiencyText, "EFFICIENCY",
             result.efficiencyScore, UITheme.Tertiary);
 
+        // Captions follow the view: a shift summary counts trips, pay and fuel.
+        if (passengersCaption) passengersCaption.text = result.isShiftSummary ? "TRIPS" : "PASSENGERS";
+        if (fareCaption) fareCaption.text = result.isShiftSummary ? "SHIFT PAY" : "TAKE-HOME";
+        if (distanceCaption) distanceCaption.text = result.isShiftSummary ? "FUEL" : "TRIP";
+        var liveShift = DriverShiftSystem.Instance;
+        bool betweenTrips = !result.isShiftSummary && liveShift != null && liveShift.shiftActive;
+        if (cityRouteText && betweenTrips)
+            cityRouteText.text += $" • DUTY {liveShift.dutyNumber} TRIP {liveShift.routesCompleted}/{liveShift.plannedRouteCount}";
+        if (playAgainButtonText)
+            playAgainButtonText.text = betweenTrips ? "NEXT TRIP" : "PLAY AGAIN";
+        RefreshShiftPanel(result);
+
         // Trip summary
         if (passengersText)
         {
@@ -165,24 +323,28 @@ public class MissionResultUI : MonoBehaviour
         }
         if (fareText)
         {
-            fareText.text = result.isShiftSummary
-                ? $"REP {result.driverReputationRating:F0}"
-                : $"KES {result.netEarningsKES:N0}";
+            fareText.text = $"KES {result.netEarningsKES:N0}";
             fareText.color = UITheme.Success;
             fareText.font = UITheme.GetFont(UITheme.FontWeight.Bold);
         }
         if (distanceText)
         {
             distanceText.text = result.isShiftSummary
-                ? $"{result.shiftFuelConsumedLitres:F1} L"
+                ? $"{result.shiftFuelConsumedLitres:F1} L  •  {LitresPer100Km(result.shiftFuelConsumedLitres, result.totalDistanceKm):0} L/100 km"
                 : $"{result.totalDistanceKm:F1} km • {result.totalTimeMinutes:F1} min • V{result.totalViolations} • E{result.dynamicEventsTriggered}";
             distanceText.color = UITheme.TextPrimary;
             distanceText.font = UITheme.GetFont(UITheme.FontWeight.Bold);
         }
+        if (earningsBreakdownText)
+        {
+            earningsBreakdownText.text = result.isShiftSummary ? ShiftPayLine(result) : EarningsBreakdown(result);
+            earningsBreakdownText.color = UITheme.TextSecondary;
+            earningsBreakdownText.font = UITheme.GetFont(UITheme.FontWeight.Medium);
+        }
         if (xpText)
         {
             xpText.text = result.isShiftSummary
-                ? $"Incidents {result.shiftIncidentCount}  •  Bay {(result.returnedToCorrectBay ? "OK" : "MISSED")}"
+                ? ShiftStatusLine(result)
                 : $"{(result.scenarioObjectivePassed ? "OBJ OK" : "OBJ MISSED")}  •  {result.scenarioObjectiveStatus}  •  +{result.xpEarned} XP  •  {result.violationSummary}  •  Rep {result.driverReputationRating:F0}";
             xpText.color = UITheme.TertiaryDim;
             xpText.font = UITheme.GetFont(UITheme.FontWeight.Bold);
@@ -203,6 +365,27 @@ public class MissionResultUI : MonoBehaviour
 
         if (awardResult != null && awardResult.RankedUp && rankUpSequence != null)
             StartCoroutine(rankUpSequence.PlaySequence(awardResult.rankUps));
+    }
+
+    void SetStars(int lit)
+    {
+        if (starRatingGraphic != null) { starRatingGraphic.SetLitStars(lit); return; }
+        if (starRatingText != null)
+            starRatingText.text = new string('★', lit) + new string('☆', Mathf.Max(0, 5 - lit));
+    }
+
+    /// <summary>
+    /// "Fares KES 5,400 − Fuel KES 2,160 − Service KES 610 = KES 2,630". Fares are
+    /// recovered from the settlement (net plus both costs), so the line always adds up.
+    /// </summary>
+    public static string EarningsBreakdown(MissionResult result)
+    {
+        if (result == null) return string.Empty;
+        int fuel = Mathf.Max(0, result.fuelRefuelCostKES);
+        int service = Mathf.Max(0, result.maintenanceCostKES);
+        int fares = result.netEarningsKES + fuel + service;
+        string refuel = fuel > 0 ? $"  −  Depot refuel KES {fuel:N0}" : string.Empty;
+        return $"Fares KES {fares:N0}{refuel}  −  Service KES {service:N0}  =  KES {result.netEarningsKES:N0}";
     }
 
     void EnsureProgressUi()
@@ -247,10 +430,24 @@ public class MissionResultUI : MonoBehaviour
         return UITheme.Error;
     }
 
+    const float StarPopSeconds = 0.22f;
+    const float StarPopPeak = 1.35f;
+
+    /// <summary>Scale of the star row <paramref name="sincePop"/> seconds after a star lit: peak, then ease back to 1.</summary>
+    public static float StarPopScale(float sincePop)
+    {
+        float t = Mathf.Clamp01(sincePop / StarPopSeconds);
+        return Mathf.Lerp(StarPopPeak, 1f, 1f - (1f - t) * (1f - t));
+    }
+
     IEnumerator AnimateReveal(MissionResult result)
     {
         float duration = 1.1f;
         float elapsed = 0f;
+        int lastStarsShown = 0;
+        float starPopElapsed = StarPopSeconds;
+        Transform starTransform = starRatingGraphic != null ? starRatingGraphic.transform
+            : starRatingText != null ? starRatingText.transform : null;
         while (elapsed < duration)
         {
             elapsed += Time.unscaledDeltaTime;
@@ -263,23 +460,182 @@ public class MissionResultUI : MonoBehaviour
             if (xpFillImage != null)
                 xpFillImage.fillAmount = eased;
 
-            if (starRatingText != null)
+            if (starTransform != null)
             {
                 int starsVisible = Mathf.Clamp(Mathf.FloorToInt(eased * (result.starRating + 0.25f)), 0, result.starRating);
-                starRatingText.text = new string('★', starsVisible) + new string('☆', Mathf.Max(0, 5 - starsVisible));
+                SetStars(starsVisible);
+
+                // Star pop-in: each newly lit star punches the row's scale, then settles.
+                if (starsVisible > lastStarsShown)
+                {
+                    lastStarsShown = starsVisible;
+                    starPopElapsed = 0f;
+                }
+                starPopElapsed += Time.unscaledDeltaTime;
+                starTransform.localScale = Vector3.one * StarPopScale(starPopElapsed);
             }
 
             yield return null;
         }
 
+        if (starTransform != null)
+            starTransform.localScale = Vector3.one;
+
         if (totalScoreText != null)
             totalScoreText.text = $"{result.totalScore:F0}%";
-        if (starRatingText != null)
-            starRatingText.text = new string('★', result.starRating) + new string('☆', Mathf.Max(0, 5 - result.starRating));
+        SetStars(result.starRating);
         if (xpFillImage != null)
             xpFillImage.fillAmount = 1f;
 
         revealRoutine = null;
+    }
+
+    // ── Runtime panel ────────────────────────────────────────────────────
+
+    static MissionResultUI BuildRuntimePanel()
+    {
+        var canvasObject = new GameObject("MissionResultCanvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+        var canvas = canvasObject.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 400;
+        var scaler = canvasObject.GetComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920f, 1080f);
+        scaler.matchWidthOrHeight = 0.5f;
+        EnsureEventSystem();
+
+        // Awake runs as soon as the component is added, before the fields below are
+        // set, so the panel is built inactive and switched off again afterwards.
+        var ui = canvasObject.AddComponent<MissionResultUI>();
+
+        var panel = new GameObject("ResultPanel", typeof(RectTransform), typeof(CanvasGroup), typeof(Image));
+        panel.transform.SetParent(canvasObject.transform, false);
+        Stretch(panel.GetComponent<RectTransform>());
+        ui.resultPanel = panel;
+        ui.resultCanvasGroup = panel.GetComponent<CanvasGroup>();
+        ui.backgroundOverlay = panel.GetComponent<Image>();
+
+        var card = new GameObject("Card", typeof(RectTransform), typeof(Image));
+        card.transform.SetParent(panel.transform, false);
+        var cardRect = card.GetComponent<RectTransform>();
+        cardRect.anchorMin = cardRect.anchorMax = new Vector2(0.5f, 0.5f);
+        cardRect.sizeDelta = new Vector2(980f, 720f);
+        cardRect.anchoredPosition = new Vector2(0f, 40f);
+        card.GetComponent<Image>().color = UITheme.SurfaceContainer;
+        Transform c = card.transform;
+
+        ui.cityRouteText = Label(c, "CityRoute", 20f, -44f, 900f, 30f);
+        ui.totalScoreText = Label(c, "TotalScore", 76f, -120f, 400f, 90f);
+        var stars = new GameObject("Stars", typeof(RectTransform), typeof(StarRatingGraphic));
+        stars.transform.SetParent(c, false);
+        Place(stars.GetComponent<RectTransform>(), -200f, 300f, 54f);
+        ui.starRatingGraphic = stars.GetComponent<StarRatingGraphic>();
+        ui.starRatingGraphic.raycastTarget = false;
+        var accent = new GameObject("AccentLine", typeof(RectTransform), typeof(Image));
+        accent.transform.SetParent(c, false);
+        Place(accent.GetComponent<RectTransform>(), -246f, 820f, 3f);
+        ui.accentLine = accent.GetComponent<Image>();
+
+        float[] columns = { -330f, -110f, 110f, 330f };
+        ui.punctualityText = Label(c, "Punctuality", 16f, -310f, 210f, 70f, columns[0]);
+        ui.satisfactionText = Label(c, "Satisfaction", 16f, -310f, 210f, 70f, columns[1]);
+        ui.safetyText = Label(c, "Safety", 16f, -310f, 210f, 70f, columns[2]);
+        ui.efficiencyText = Label(c, "Efficiency", 16f, -310f, 210f, 70f, columns[3]);
+
+        ui.passengersCaption = Label(c, "PassengersCaption", 13f, -390f, 280f, 20f, -280f);
+        ui.passengersCaption.text = "PASSENGERS";
+        ui.fareCaption = Label(c, "EarningsCaption", 13f, -390f, 280f, 20f, 0f);
+        ui.fareCaption.text = "TAKE-HOME";
+        ui.distanceCaption = Label(c, "DistanceCaption", 13f, -390f, 280f, 20f, 280f);
+        ui.distanceCaption.text = "TRIP";
+        ui.passengersText = Label(c, "Passengers", 26f, -422f, 280f, 36f, -280f);
+        ui.fareText = Label(c, "Fare", 26f, -422f, 280f, 36f, 0f);
+        ui.distanceText = Label(c, "Distance", 16f, -422f, 300f, 36f, 280f);
+        ui.earningsBreakdownText = Label(c, "EarningsBreakdown", 17f, -478f, 900f, 28f);
+        ui.xpText = Label(c, "XP", 14f, -522f, 900f, 26f);
+        foreach (var caption in new[] { "PassengersCaption", "EarningsCaption", "DistanceCaption" })
+        {
+            var text = c.Find(caption).GetComponent<TextMeshProUGUI>();
+            text.color = UITheme.TextMuted;
+            text.font = UITheme.GetFont(UITheme.FontWeight.Bold);
+            text.characterSpacing = 2f;
+        }
+
+        // Shift: the trip table on a summary, the break prompt between trips.
+        ui.shiftDetailText = Label(c, "ShiftDetail", 14f, -572f, 900f, 84f);
+        ui.shiftDetailText.textWrappingMode = TextWrappingModes.Normal;
+        ui.shiftDetailText.overflowMode = TextOverflowModes.Truncate;
+        ui.shiftDetailText.color = UITheme.TextSecondary;
+        ui.shiftDetailText.lineSpacing = -8f;
+
+        ui.playAgainButton = ButtonAt(c, "PlayAgain", -170f, out ui.playAgainButtonText);
+        ui.mainMenuButton = ButtonAt(c, "MainMenu", 170f, out ui.mainMenuButtonText);
+
+        // Between the two main buttons, which spread out when it shows.
+        ui.breakButton = ButtonAt(c, "TakeBreak", 0f, out ui.breakButtonText);
+        ui.breakButton.GetComponent<RectTransform>().sizeDelta = new Vector2(280f, 64f);
+        ui.breakButton.GetComponent<Image>().color = Color.white;
+        var breakColors = ui.breakButton.colors;
+        breakColors.normalColor = UITheme.Tertiary;
+        breakColors.highlightedColor = UITheme.TertiaryDim;
+        breakColors.disabledColor = UITheme.SurfaceHigh;
+        ui.breakButton.colors = breakColors;
+        ui.breakButtonText.fontSize = 17f;
+        ui.breakButton.gameObject.SetActive(false);
+
+        panel.SetActive(false);
+        return ui;
+    }
+
+    static void EnsureEventSystem()
+    {
+        if (UnityEngine.EventSystems.EventSystem.current != null) return;
+        if (FindAnyObjectByType<UnityEngine.EventSystems.EventSystem>() != null) return;
+        new GameObject("EventSystem", typeof(UnityEngine.EventSystems.EventSystem),
+            typeof(UnityEngine.InputSystem.UI.InputSystemUIInputModule));
+    }
+
+    static TextMeshProUGUI Label(Transform parent, string name, float size, float y, float width, float height, float x = 0f)
+    {
+        var o = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI));
+        o.transform.SetParent(parent, false);
+        Place(o.GetComponent<RectTransform>(), y, width, height, x);
+        var t = o.GetComponent<TextMeshProUGUI>();
+        t.fontSize = size;
+        t.alignment = TextAlignmentOptions.Center;
+        t.color = UITheme.TextPrimary;
+        t.font = UITheme.GetFont(UITheme.FontWeight.Medium);
+        t.textWrappingMode = TextWrappingModes.NoWrap;
+        t.overflowMode = TextOverflowModes.Ellipsis;
+        t.raycastTarget = false;
+        return t;
+    }
+
+    static Button ButtonAt(Transform parent, string name, float x, out TextMeshProUGUI label)
+    {
+        var o = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
+        o.transform.SetParent(parent, false);
+        Place(o.GetComponent<RectTransform>(), -652f, 300f, 64f, x);
+        label = Label(o.transform, "Label", 18f, 0f, 300f, 64f);
+        var rect = label.rectTransform;
+        rect.anchorMin = Vector2.zero; rect.anchorMax = Vector2.one; rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.offsetMin = rect.offsetMax = Vector2.zero; rect.anchoredPosition = Vector2.zero;
+        return o.GetComponent<Button>();
+    }
+
+    /// <summary>Top-centre anchored placement inside the card.</summary>
+    static void Place(RectTransform rect, float y, float width, float height, float x = 0f)
+    {
+        rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 1f);
+        rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.sizeDelta = new Vector2(width, height);
+        rect.anchoredPosition = new Vector2(x, y);
+    }
+
+    static void Stretch(RectTransform rect)
+    {
+        rect.anchorMin = Vector2.zero; rect.anchorMax = Vector2.one;
+        rect.offsetMin = rect.offsetMax = Vector2.zero;
     }
 
     void OnPlayAgain()

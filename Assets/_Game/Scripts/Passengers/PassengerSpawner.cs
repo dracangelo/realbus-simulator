@@ -12,6 +12,8 @@ public class PassengerSpawner : MonoBehaviour
     public float morningPeakMinutes = 7.5f * 60f;   // 07:30
     public float eveningPeakMinutes = 17.5f * 60f;  // 17:30
     public float peakWidthMinutes = 90f;
+    [Tooltip("Share of the daytime crowd still waiting at a stop between 23:00 and 04:00.")]
+    [Range(0f, 1f)] public float nightPassengerFraction = 0.2f;
 
     [Header("Stop Multipliers")]
     public float terminalMultiplier = 1.6f;
@@ -35,14 +37,13 @@ public class PassengerSpawner : MonoBehaviour
         return Random.Range(min, max + 1);
     }
 
+    /// <summary>
+    /// Rush-hour crowds at the peaks, the baseline through the day, and only a
+    /// few people in the small hours. Reads the clock the sky shows.
+    /// </summary>
     public float GetDensityMultiplierForCurrentTime()
-    {
-        float now = ScheduleManager.Instance != null
-            ? ScheduleManager.Instance.currentTimeMinutes
-            : 12f * 60f;
-
-        return RealismRules.DailyDensity(now, morningPeakMinutes, eveningPeakMinutes, peakWidthMinutes, rushHourMultiplier);
-    }
+        => RealismRules.FootfallDensity(TimeOfDaySystem.WorldMinutes(), morningPeakMinutes,
+            eveningPeakMinutes, peakWidthMinutes, rushHourMultiplier, nightPassengerFraction);
 
     public BusStopData[] BuildRandomStopsFromRoadGraph(int desiredCount = -1, int startNodeIndex = -1)
     {

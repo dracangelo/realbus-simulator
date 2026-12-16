@@ -63,6 +63,7 @@ public class MissionManager : MonoBehaviour
     /// </summary>
     public const float MaxServiceAnimationWaitSeconds = 10f;
     public bool earlyDepartureRequested { get; private set; } = false;
+    PunctualityStatus lastStopArrivalStatus = PunctualityStatus.OnTime;
     private bool pendingDoorOpenRequest = false;
     private Vector3[] activeGuidancePathPoints;
     private int guidancePathVersion = 0;
@@ -219,8 +220,12 @@ public class MissionManager : MonoBehaviour
                 // Throttle releases the park brake (BusController), and the yard's own
                 // traffic is held off the aisles until the bus is clear of the yard, so
                 // the instruction can be about where to drive rather than which key to find.
+                var dutyShift = DriverShiftSystem.Instance;
+                string duty = dutyShift != null && dutyShift.shiftActive
+                    ? $"Duty {dutyShift.dutyNumber}, trip {dutyShift.CurrentTripNumber} of {dutyShift.plannedRouteCount}: "
+                    : string.Empty;
                 SubtitleManager.EnsureExists().Show("Depot Dispatch",
-                    $"Route '{currentRoute.routeName}' assigned. Pull out of Bay 1 and follow the exit lane; yard traffic holds until you are clear.", 5f);
+                    $"{duty}route '{currentRoute.routeName}' assigned. Pull out of Bay 1 and follow the exit lane; yard traffic holds until you are clear.", 5f);
                 Debug.Log($"MissionManager: Player spawned at Depot Bay 1: {depotBayPos}, heading {depotBayRot.eulerAngles.y:F1} deg.");
             }
             else
@@ -262,6 +267,11 @@ public class MissionManager : MonoBehaviour
         // ceiling, and a no-op when the scene is played without an overlay.
         yield return WorldReadyLoadingScreen.WaitUntilPlayable();
 
+        // The walk-round and duty card, once per shift, as the driver signs on.
+        var signOnShift = DriverShiftSystem.Instance;
+        if (signOnShift != null && signOnShift.shiftActive && signOnShift.IsFirstTripOfShift && pendingCheckpoint == null)
+            ShiftInspectionCard.Show(signOnShift);
+
         if (busController != null && busController.TryGetComponent<Rigidbody>(out var liveBody))
         {
             liveBody.isKinematic = false;
@@ -295,6 +305,7 @@ public class MissionManager : MonoBehaviour
         busController.brakeInput = 0f;
         busController.ServiceBrakeInterlock = false;
         ScoreTracker.Instance?.BeginMission(busController);
+        DriverShiftSystem.Instance?.OnTripStarted();
         SetMissionState(MissionState.InProgress);
         routeActive = true;
 
@@ -516,6 +527,7 @@ public class MissionManager : MonoBehaviour
     {
         isProcessingStop = true;
         earlyDepartureRequested = false;
+        lastStopArrivalStatus = PunctualityStatus.OnTime;
         busController.ServiceBrakeInterlock = true;
         // No doors, no step: kneeling is part of the door cycle.
         busController.RequestKneelingSuspension(!doorsRefused);
@@ -539,6 +551,7 @@ public class MissionManager : MonoBehaviour
         {
             status = ScheduleManager.Instance.RecordArrival(currentStopIndex);
         }
+        lastStopArrivalStatus = status;
 
         // Handle passenger boarding and alighting immediately on door open
         if (PassengerManager.Instance != null)
@@ -565,24 +578,31 @@ public class MissionManager : MonoBehaviour
         float dwell = PassengerManager.Instance != null
             ? PassengerManager.Instance.GetRequiredDwellTimeSeconds() : 2f;
 
-        if (status == PunctualityStatus.Early && ScheduleManager.Instance != null)
-        {
-            float waitSeconds = ScheduleManager.Instance.GetEarlyWaitSecondsRequired(currentStopIndex);
-            if (waitSeconds > dwell)
-                dwell = waitSeconds;
-        }
-
+        // Phase 4.4: a bus that arrives early must hold until its scheduled time.
+        // Closing the doors ends the passenger dwell, but not the timetable hold:
+        // the service brake stays applied until the scheduled departure.
+        bool arrivedEarly = status == PunctualityStatus.Early;
         float dwellTimer = 0f;
         float maxDwell = Mathf.Max(1.5f, dwell);
-        while (dwellTimer < maxDwell && !earlyDepartureRequested)
+        while (true)
         {
+            float timetableHold = arrivedEarly ? RemainingTimetableHoldSeconds() : 0f;
+            if (!ShouldKeepDwelling(dwellTimer, maxDwell, earlyDepartureRequested, timetableHold))
+                break;
+
             dwellTimer += Time.deltaTime;
-            if (!doorsRefused && status == PunctualityStatus.Early && ScheduleManager.Instance != null && StopApproachUI.Instance != null)
+            if (earlyDepartureRequested && timetableHold > TimetableHoldToleranceSeconds)
             {
-                float remainingEarlyWait = ScheduleManager.Instance.GetEarlyWaitSecondsRequired(currentStopIndex);
-                if (remainingEarlyWait > 0.5f)
-                    StopApproachUI.Instance.ShowWaiting(stop.stopName, remainingEarlyWait);
-                else
+                // Doors are shut but the stop is not due yet: keep the bus held.
+                busController.ServiceBrakeInterlock = true;
+                busController.brakeInput = 1f;
+            }
+
+            if (arrivedEarly && StopApproachUI.Instance != null)
+            {
+                if (timetableHold > TimetableHoldToleranceSeconds)
+                    StopApproachUI.Instance.ShowWaiting(stop.stopName, timetableHold);
+                else if (!doorsRefused)
                     StopApproachUI.Instance.ShowDocked(stop.stopName);
             }
             yield return null;
@@ -661,14 +681,41 @@ public class MissionManager : MonoBehaviour
         if (XPSystem.Instance != null && result.xpEarned > 0)
             xpAwardResult = XPSystem.Instance.AwardXP(result.xpEarned, result.routeName);
         SaveManager.Instance?.RecordMissionResult(result, currentRoute, GameState.Instance != null ? GameState.Instance.selectedCity : CityManager.Instance?.activeCity);
-        DriverShiftSystem.Instance?.CompleteRoute(currentRoute, result, MissionEndedAtDepot());
-        DriverShiftSystem.Instance?.TryApplyShiftSummary(result);
-        if (MissionResultUI.Instance != null)
-            MissionResultUI.Instance.ShowResult(result, xpAwardResult);
+        var shift = DriverShiftSystem.Instance;
+        shift?.CompleteRoute(currentRoute, result, MissionEndedAtDepot());
         RealBusAudioManager.EnsureExists().PlayMissionComplete();
         AccessibilityManager.EnsureExists().Pulse(HapticCue.MissionComplete);
+
+        // The last trip of a duty ends with the bus handed back in its bay; the
+        // shift summary follows. With no yard to return to, it follows at once.
+        if (shift != null && shift.awaitingBayReturn)
+        {
+            SubtitleManager.EnsureExists().Show("Control", "Last trip done. Bring her home.", 3f);
+            if (ShiftBayReturn.TryBegin(busController, outcome => FinishShift(result, xpAwardResult, outcome)))
+            {
+                OnMissionCompleted?.Invoke(result);
+                return;
+            }
+            shift.RecordBayReturn(BayReturnOutcome.NotAssessed);
+        }
+
+        shift?.TryApplyShiftSummary(result);
+        MissionResultUI.EnsureExists()?.ShowResult(result, xpAwardResult);
         SubtitleManager.EnsureExists().Show("Control", "Route complete. Excellent work.", 4f);
         OnMissionCompleted?.Invoke(result);
+    }
+
+    void FinishShift(MissionResult result, XPAwardResult xpAwardResult, BayReturnOutcome outcome)
+    {
+        var shift = DriverShiftSystem.Instance;
+        if (shift != null)
+        {
+            shift.RecordBayReturn(outcome);
+            shift.TryApplyShiftSummary(result);
+        }
+        // The shift allowance lands after the trip was saved, so save again.
+        SaveManager.Instance?.SaveNow("shift_complete", pushCloud: false);
+        MissionResultUI.EnsureExists()?.ShowResult(result, xpAwardResult);
     }
 
     public void AbortMissionForFreeDrive()
@@ -692,6 +739,28 @@ public class MissionManager : MonoBehaviour
         pendingDoorOpenRequest = false;
         ResetGuidancePath();
         SetMissionState(MissionState.NotStarted);
+    }
+
+    /// <summary>Within this many seconds of the scheduled time an early bus may depart.</summary>
+    public const float TimetableHoldToleranceSeconds = 0.5f;
+
+    /// <summary>
+    /// Dwell rule for a served stop. The passenger dwell ends when its timer runs out
+    /// or the driver closes the doors; an early arrival is also held until the
+    /// timetable allows departure, whichever comes last.
+    /// </summary>
+    public static bool ShouldKeepDwelling(float dwellElapsed, float passengerDwell,
+        bool doorsClosedByDriver, float timetableHoldSeconds)
+    {
+        bool passengerDwellDone = doorsClosedByDriver || dwellElapsed >= passengerDwell;
+        return !passengerDwellDone || timetableHoldSeconds > TimetableHoldToleranceSeconds;
+    }
+
+    float RemainingTimetableHoldSeconds()
+    {
+        if (ScheduleManager.Instance == null || currentRoute == null || currentStopIndex >= currentRoute.stops.Length)
+            return 0f;
+        return ScheduleManager.Instance.GetEarlyWaitSecondsRequired(currentStopIndex);
     }
 
     public bool TryOpenDoorsAtCurrentStop()
@@ -728,17 +797,29 @@ public class MissionManager : MonoBehaviour
             PassengerManager.Instance.doorsOpen = false;
         }
 
+        // An early bus stays held until its scheduled time (see ProcessStopArrival).
+        float timetableHold = isProcessingStop && lastStopArrivalStatus == PunctualityStatus.Early
+            ? RemainingTimetableHoldSeconds() : 0f;
+        bool holdingForTimetable = timetableHold > TimetableHoldToleranceSeconds;
+
         if (busController != null)
         {
             busController.RequestKneelingSuspension(false);
-            busController.ServiceBrakeInterlock = false;
-            busController.brakeInput = 0f;
+            busController.ServiceBrakeInterlock = holdingForTimetable;
+            busController.brakeInput = holdingForTimetable ? 1f : 0f;
         }
 
         if (StopApproachUI.Instance != null && currentRoute != null && currentStopIndex < currentRoute.stops.Length)
         {
-            StopApproachUI.Instance.ShowDoorsLocked(currentRoute.stops[currentStopIndex].stopName);
+            string stopName = currentRoute.stops[currentStopIndex].stopName;
+            if (holdingForTimetable)
+                StopApproachUI.Instance.ShowWaiting(stopName, timetableHold);
+            else
+                StopApproachUI.Instance.ShowDoorsLocked(stopName);
         }
+        if (holdingForTimetable)
+            SubtitleManager.EnsureExists().Show("Dispatch",
+                $"Running early — hold here for {Mathf.CeilToInt(timetableHold)}s until the scheduled departure.", 3f);
 
         return true;
     }
@@ -781,12 +862,16 @@ public class MissionManager : MonoBehaviour
                 fuelRefuelCost = fuelSystem.AutoRefuelAtDepot();
         }
 
+        // Fuel put in at the walk-round is billed with the first trip of the shift.
+        if (DriverShiftSystem.Instance != null)
+            fuelRefuelCost += DriverShiftSystem.Instance.ConsumePreTripRefuelCost();
+
         float maintenanceCost = 0f;
         var maintenanceSystem = busController != null
             ? busController.GetComponent<MaintenanceSystem>()
             : FindAnyObjectByType<MaintenanceSystem>();
         if (maintenanceSystem != null)
-            maintenanceCost = maintenanceSystem.AutoServiceAndGetCost();
+            maintenanceCost = maintenanceSystem.ChargeWearSinceLastSettlement();
 
         float netEarnings = grossEarnings - fuelRefuelCost - maintenanceCost;
 

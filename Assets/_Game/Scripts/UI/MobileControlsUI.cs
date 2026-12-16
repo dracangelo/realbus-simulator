@@ -13,8 +13,14 @@ public class MobileControlsUI : MonoBehaviour
     public Button accelerateButton, brakeButton, steerLeftButton, steerRightButton;
     public Button retarderButton, hornButton, shiftUpButton, shiftDownButton;
     public Button doorButton;
+    public Button indicatorLeftButton, indicatorRightButton, hazardButton;
     public SteeringWheelControl steeringWheel;
     RectTransform controlDock;
+    BusControls controls;
+    readonly System.Collections.Generic.Dictionary<Button, float> pressedAt = new System.Collections.Generic.Dictionary<Button, float>();
+    static readonly Color IndicatorGreen = new Color(0.3f, 1f, 0.42f, 1f);
+    static readonly Color HazardRed = new Color(1f, 0.32f, 0.22f, 1f);
+    static readonly Color IdleOutline = new Color(1f, 1f, 1f, .48f);
     public ControlScheme controlScheme;
     public float tiltSensitivity = 2f;
     [Range(0.25f, 1.5f)] public float steeringSensitivity = 1f;
@@ -32,9 +38,13 @@ public class MobileControlsUI : MonoBehaviour
         SetupHoldButton(steerRightButton, () => right = true, () => right = false);
         if (shiftUpButton != null) shiftUpButton.onClick.AddListener(SelectDriveOrShiftUp);
         if (shiftDownButton != null) shiftDownButton.onClick.AddListener(ShiftDownOrSelectReverse);
-        if (retarderButton != null) retarderButton.onClick.AddListener(() => { if (busController != null) busController.ToggleRetarder(); });
-        if (hornButton != null) hornButton.onClick.AddListener(() => { if (busController != null) busController.HonkHorn(); });
-        if (doorButton != null) doorButton.onClick.AddListener(() => PassengerManager.Instance?.RequestDoors());
+        // Every secondary button goes through the same hub as the dashboard and keys.
+        Wire(retarderButton, BusControl.Retarder);
+        Wire(hornButton, BusControl.Horn);
+        Wire(doorButton, BusControl.Doors);
+        Wire(indicatorLeftButton, BusControl.IndicatorLeft);
+        Wire(hazardButton, BusControl.Hazard);
+        Wire(indicatorRightButton, BusControl.IndicatorRight);
         SelectControlScheme(PlayerPrefs.GetInt("RealBus.ControlScheme", (int)controlScheme));
         ApplyControlPreferences(SettingsManager.EnsureExists().Current);
     }
@@ -50,14 +60,23 @@ public class MobileControlsUI : MonoBehaviour
 
         // Secondary actions live in a compact dock along the bottom centre. The old
         // right-hand column stacked up to y=642, which climbed into the HUD (and the
-        // camera/pause buttons) on wide, short screens.
+        // camera/pause buttons) on wide, short screens. Signals sit together on the
+        // left of the dock, then gears, retarder, horn and doors.
         EnsureControlDock();
-        StyleControl(shiftUpButton,     "▲",     new Vector2(.5f, 0f), new Vector2(.5f, 0f), new Vector2(-166f, 18f), new Vector2(70f, 62f), 24f);
-        StyleControl(shiftDownButton,   "▼",     new Vector2(.5f, 0f), new Vector2(.5f, 0f), new Vector2(-86f,  18f), new Vector2(70f, 62f), 24f);
-        StyleControl(retarderButton,    "R",     new Vector2(.5f, 0f), new Vector2(.5f, 0f), new Vector2(-6f,   18f), new Vector2(70f, 62f), 22f, UITheme.Accent);
-        StyleControl(hornButton,        "HORN",  new Vector2(.5f, 0f), new Vector2(.5f, 0f), new Vector2(74f,   18f), new Vector2(70f, 62f), 13f);
+        Vector2 dockAnchor = new Vector2(.5f, 0f);
+        Vector2 small = new Vector2(70f, 62f);
+        indicatorLeftButton = EnsureGlyphButton(indicatorLeftButton, "IndicatorLeftButton", ControlGlyphGraphic.Glyph.ArrowLeft);
+        hazardButton = EnsureGlyphButton(hazardButton, "HazardButton", ControlGlyphGraphic.Glyph.Hazard);
+        indicatorRightButton = EnsureGlyphButton(indicatorRightButton, "IndicatorRightButton", ControlGlyphGraphic.Glyph.ArrowRight);
+        StyleControl(indicatorLeftButton,  "", dockAnchor, dockAnchor, new Vector2(-286f, 18f), small, 12f);
+        StyleControl(hazardButton,         "", dockAnchor, dockAnchor, new Vector2(-208f, 18f), small, 12f);
+        StyleControl(indicatorRightButton, "", dockAnchor, dockAnchor, new Vector2(-130f, 18f), small, 12f);
+        StyleControl(shiftUpButton,     "▲",     dockAnchor, dockAnchor, new Vector2(-38f, 18f), small, 24f);
+        StyleControl(shiftDownButton,   "▼",     dockAnchor, dockAnchor, new Vector2(40f,  18f), small, 24f);
+        StyleControl(retarderButton,    "R",     dockAnchor, dockAnchor, new Vector2(118f, 18f), small, 22f, UITheme.Accent);
+        StyleControl(hornButton,        "HORN",  dockAnchor, dockAnchor, new Vector2(196f, 18f), small, 13f);
         doorButton = EnsureActionButton(doorButton, "DoorButton", "DOORS");
-        StyleControl(doorButton,        "DOORS", new Vector2(.5f, 0f), new Vector2(.5f, 0f), new Vector2(154f, 18f), new Vector2(82f, 62f), 12f);
+        StyleControl(doorButton,        "DOORS", dockAnchor, dockAnchor, new Vector2(280f, 18f), new Vector2(82f, 62f), 12f);
 
         AddPedalGrooves(accelerateButton, 5);
         AddPedalGrooves(brakeButton, 4);
@@ -74,7 +93,7 @@ public class MobileControlsUI : MonoBehaviour
         controlDock = dock.GetComponent<RectTransform>();
         controlDock.anchorMin = controlDock.anchorMax = controlDock.pivot = new Vector2(.5f, 0f);
         controlDock.anchoredPosition = new Vector2(0f, 10f);
-        controlDock.sizeDelta = new Vector2(430f, 82f);
+        controlDock.sizeDelta = new Vector2(672f, 82f);
         Image image = dock.GetComponent<Image>();
         image.color = new Color(.03f, .045f, .055f, .88f);
         image.raycastTarget = false;
@@ -98,6 +117,39 @@ public class MobileControlsUI : MonoBehaviour
         labelRect.offsetMin = labelRect.offsetMax = Vector2.zero;
         text.text = label; text.raycastTarget = false;
         return root.GetComponent<Button>();
+    }
+
+    Button EnsureGlyphButton(Button button, string objectName, ControlGlyphGraphic.Glyph glyph)
+    {
+        if (button != null) return button;
+        GameObject root = new GameObject(objectName, typeof(RectTransform), typeof(Image), typeof(Button));
+        root.transform.SetParent(transform, false);
+        var icon = new GameObject("Glyph", typeof(RectTransform), typeof(CanvasRenderer), typeof(ControlGlyphGraphic)).GetComponent<ControlGlyphGraphic>();
+        icon.transform.SetParent(root.transform, false);
+        icon.SetGlyph(glyph);
+        icon.raycastTarget = false;
+        icon.color = UITheme.TextPrimary;
+        RectTransform rect = icon.rectTransform;
+        rect.anchorMin = rect.anchorMax = new Vector2(.5f, .5f);
+        rect.sizeDelta = new Vector2(34f, 30f);
+        return root.GetComponent<Button>();
+    }
+
+    void Wire(Button button, BusControl control)
+    {
+        if (button == null) return;
+        button.onClick.AddListener(() =>
+        {
+            pressedAt[button] = Time.unscaledTime;
+            Controls()?.Activate(control, ControlSource.Hud);
+        });
+    }
+
+    BusControls Controls()
+    {
+        if (busController == null) return null;
+        if (controls == null || controls.bus != busController) controls = BusControls.For(busController);
+        return controls;
     }
 
     void EnsureSteeringWheel()
@@ -224,28 +276,70 @@ public class MobileControlsUI : MonoBehaviour
         }
         steering = ApplySteeringCurve(steering, steeringDeadZone, steeringSensitivity);
         busController.SetMobileInput(accelerating ? 1f : 0f, braking ? 1f : 0f, steering);
-        UpdateDoorButtonVisual();
+        UpdateControlLamps();
     }
 
-    void UpdateDoorButtonVisual()
+    /// <summary>
+    /// Lamps read the shared state, so a switch thrown on the dashboard or a key
+    /// lights the HUD button too: indicators flash green, hazards red, the
+    /// retarder shows its stage, and doors name a queued lock.
+    /// </summary>
+    void UpdateControlLamps()
     {
-        if (doorButton == null) return;
+        BusControls hub = Controls();
+        if (hub == null) return;
+        Lamp(indicatorLeftButton, hub.IsLit(BusControl.IndicatorLeft) && hub.Lights.Indicator < 0, IndicatorGreen, null);
+        Lamp(indicatorRightButton, hub.IsLit(BusControl.IndicatorRight) && hub.Lights.Indicator > 0, IndicatorGreen, null);
+        Lamp(hazardButton, hub.IsLit(BusControl.Hazard), HazardRed, null);
+        Lamp(hornButton, hub.IsLit(BusControl.Horn), UITheme.BusAmber, null);
+        int stage = hub.Brakes.RetarderLevel;
+        Lamp(retarderButton, stage > 0, UITheme.Accent, stage > 0 ? $"R{stage}" : "R", UITheme.Accent);
+
         var passengers = PassengerManager.Instance;
         bool open = passengers != null && passengers.doorsOpen;
         // The lock request is queued while someone is still in the doorway, so the
         // button names that state instead of silently doing nothing.
         bool pending = passengers != null && passengers.DoorLockPending;
-        var text = doorButton.GetComponentInChildren<TextMeshProUGUI>();
-        var outline = doorButton.GetComponent<Outline>();
+        Lamp(doorButton, open || pending, pending ? UITheme.TertiaryDim : UITheme.Accent, pending ? "LOCKING" : open ? "LOCK" : "DOORS");
+
+        PunchPressed();
+    }
+
+    static void Lamp(Button button, bool lit, Color litColor, string label, Color? idleLabel = null)
+    {
+        if (button == null) return;
+        var outline = button.GetComponent<Outline>();
+        if (outline != null) outline.effectColor = lit ? litColor : IdleOutline;
+        var glyph = button.GetComponentInChildren<ControlGlyphGraphic>();
+        if (glyph != null) glyph.color = lit ? litColor : UITheme.TextPrimary;
+        var text = button.GetComponentInChildren<TextMeshProUGUI>();
         if (text != null)
         {
-            text.text = pending ? "LOCKING" : open ? "LOCK" : "DOORS";
-            text.color = pending ? UITheme.TertiaryDim : open ? UITheme.Accent : UITheme.TextPrimary;
+            if (label != null && text.text != label) text.text = label;
+            text.color = lit ? litColor : idleLabel ?? UITheme.TextPrimary;
         }
-        if (outline != null)
+    }
+
+    /// <summary>A short scale punch on the pressed button's face (the button's own scale belongs to the layout editor).</summary>
+    void PunchPressed()
+    {
+        float now = Time.unscaledTime;
+        foreach (var entry in pressedAt)
         {
-            outline.effectColor = open || pending ? UITheme.Accent : new Color(1f, 1f, 1f, 0.48f);
+            if (entry.Key == null) continue;
+            float scale = PressPunchScale(now - entry.Value);
+            foreach (RectTransform child in entry.Key.transform)
+                child.localScale = new Vector3(scale, scale, 1f);
         }
+    }
+
+    /// <summary>Face scale after a press: dips to 0.86, springs past 1, settles by 0.3 s.</summary>
+    public static float PressPunchScale(float secondsSincePress)
+    {
+        if (secondsSincePress < 0f || secondsSincePress >= 0.3f) return 1f;
+        if (secondsSincePress < 0.06f) return Mathf.Lerp(1f, 0.86f, secondsSincePress / 0.06f);
+        float t = (secondsSincePress - 0.06f) / 0.24f;
+        return 1f + (0.86f - 1f) * Mathf.Cos(t * Mathf.PI * 1.5f) * (1f - t);
     }
 
     void RebindBusController()
@@ -299,6 +393,8 @@ public class MobileControlsUI : MonoBehaviour
         Add(doorButton, list);
         if (controlDock != null) list.Add(controlDock);
         if (steeringWheel != null) list.Add(steeringWheel.GetComponent<RectTransform>());
+        // Appended: saved layouts are keyed by index, so new controls go last.
+        Add(indicatorLeftButton, list); Add(hazardButton, list); Add(indicatorRightButton, list);
         return list.ToArray();
     }
 

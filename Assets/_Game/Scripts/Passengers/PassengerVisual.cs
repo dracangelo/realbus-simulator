@@ -465,11 +465,13 @@ public class PassengerVisual : MonoBehaviour
         if (state == PassengerVisualState.Seated)
             sway = 0f;
 
-        Slerp(body, Quaternion.Euler(bodyLean, 0f, sway), alpha);
+        // Onboard passengers face the bus's forward axis, so the longitudinal sway is
+        // a pitch about X (+ leans forward, as under braking), not a sideways roll.
+        Slerp(body, Quaternion.Euler(bodyLean + sway, 0f, 0f), alpha);
         Vector3 bodyTarget = bodyBasePosition + Vector3.up * bodyLift;
         body.localPosition = Vector3.Lerp(body.localPosition, bodyTarget, alpha);
 
-        Slerp(head, Quaternion.Euler(0f, headYaw, -sway * 0.35f), alpha);
+        Slerp(head, Quaternion.Euler(-sway * 0.35f, headYaw, 0f), alpha);
         head.localPosition = Vector3.Lerp(head.localPosition,
             headBasePosition + Vector3.up * bodyLift, alpha);
 
@@ -519,6 +521,9 @@ public class PassengerVisual : MonoBehaviour
             ? Mathf.Abs(Mathf.Sin(phase)) * 0.035f
             : Mathf.Sin(phase * 0.7f) * 0.012f;
         float lean = state == PassengerVisualState.Board ? 7f : 0f;
+        // Rig-less models get the same standing sway as the procedural pose.
+        if (state != PassengerVisualState.Seated && agent != null && !agent.isSeated && !agent.isBoarding && !agent.isAlighting)
+            lean += agent.standingSway * 22f;
 
         fallbackRoot.localPosition = Vector3.Lerp(fallbackRoot.localPosition, Vector3.up * bob, alpha);
         fallbackRoot.localRotation = Quaternion.Slerp(fallbackRoot.localRotation,

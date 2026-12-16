@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 [System.Serializable]
@@ -43,6 +44,13 @@ public class MissionResult
     public float shiftFuelConsumedLitres;
     public int shiftIncidentCount;
     public bool returnedToCorrectBay;
+    public int shiftBreaksTaken;
+    public int shiftMissedBreaks;
+    /// <summary>A <see cref="BayReturnOutcome"/> name: how the bus was handed back.</summary>
+    public string shiftBayOutcome;
+    public int shiftAllowanceKES;
+    public float shiftDurationMinutes;
+    public List<ShiftTripRecord> shiftTrips = new List<ShiftTripRecord>();
 
     public static MissionResult Generate(BusRoute route)
     {

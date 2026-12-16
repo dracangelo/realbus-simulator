@@ -86,5 +86,22 @@ public class PassengerFeedbackSystem : MonoBehaviour
     static string BoardingLine(int count) { return count > 5 ? "Busy stop today." : "Good day, driver."; }
     static bool IsSevereWeather(WeatherState weather) { return weather == WeatherState.HeavyRain || weather == WeatherState.Thunderstorm || weather == WeatherState.Snow || weather == WeatherState.Blizzard; }
     public static int MoodBand(float satisfaction) { return satisfaction >= 0.8f ? 0 : satisfaction >= 0.55f ? 1 : satisfaction >= 0.35f ? 2 : 3; }
-    public static string MoodIcon(float satisfaction) { int band = MoodBand(satisfaction); return band == 0 ? "☺" : band == 1 ? "●" : band == 2 ? "△" : "!"; }
+    /// <summary>
+    /// Satisfaction emoji for TextMeshPro text. The game fonts carry no emoji, so
+    /// these are the faces TMP's default sprite asset (EmojiOne) provides, resolved
+    /// by code point: 😊 smiling eyes, ☺ smile, ☹ frown, and a frown with a red
+    /// "!" for the angry band. Any other emoji renders as a missing-glyph box.
+    /// </summary>
+    public static string MoodIcon(float satisfaction) => MoodIconForBand(MoodBand(satisfaction));
+
+    public static string MoodIconForBand(int band)
+    {
+        switch (band)
+        {
+            case 0: return "\U0001F60A";
+            case 1: return "\u263A";
+            case 2: return "\u2639";
+            default: return "\u2639<color=#EF4444>!</color>";
+        }
+    }
 }

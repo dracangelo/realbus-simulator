@@ -1,5 +1,6 @@
 using TMPro;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 public class ScoreDisplay : MonoBehaviour
 {
@@ -9,7 +10,9 @@ public class ScoreDisplay : MonoBehaviour
     public TextMeshProUGUI bodyText;
 
     [Header("Behaviour")]
-    public KeyCode toggleKey = KeyCode.Tab;
+    // Input System key: the project runs with the legacy Input Manager disabled,
+    // where UnityEngine.Input throws every frame.
+    public Key toggleInputKey = Key.Tab;
     public bool startExpanded = true;
 
     bool isExpanded = true;
@@ -23,7 +26,7 @@ public class ScoreDisplay : MonoBehaviour
 
     void Update()
     {
-        if (Input.GetKeyDown(toggleKey))
+        if (Keyboard.current != null && Keyboard.current[toggleInputKey].wasPressedThisFrame)
         {
             isExpanded = !isExpanded;
             ApplyVisibility();

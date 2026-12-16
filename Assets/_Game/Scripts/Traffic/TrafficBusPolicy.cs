@@ -18,6 +18,12 @@ public static class TrafficBusPolicy
     /// <summary>Share of the mixed-traffic pool that may be buses.</summary>
     public const float DefaultBusShare = 0.12f;
 
+    /// <summary>
+    /// Bus cruise as a fraction of the limit in the spline tier, which has no
+    /// vehicle-type speed factor. A new driver never lifts a bus above it.
+    /// </summary>
+    public const float MaxSplineCruiseFactor = 0.82f;
+
     /// <summary>Hard ceiling for buses alive at once, across both spawners.</summary>
     public const int DefaultMaxActiveBuses = 12;
     public const int MaxActiveBusesCeiling = 24;
@@ -149,7 +155,7 @@ public static class TrafficBusPolicy
         spline.overtakeCooldownSeconds = BusOvertakeCooldownSeconds;
         // The spline tier has no vehicle-type speed factor, so the bus's slower
         // cruise has to be written here.
-        spline.desiredSpeedFactor = Mathf.Min(spline.desiredSpeedFactor, 0.82f);
+        spline.desiredSpeedFactor = Mathf.Min(spline.desiredSpeedFactor, MaxSplineCruiseFactor);
     }
 
     public static void Apply(AIVehicleController ai, SplineVehicle spline)

@@ -46,6 +46,20 @@ public class AIVehicleController : MonoBehaviour
     public float vehicleWidth = 2f;
     /// <summary>Per-driver cruise variation, written by VehiclePool. Range is roughly 0.92–1.06.</summary>
     public float desiredSpeedFactor = 1f;
+    /// <summary>This car's driver. Written by VehiclePool when the body becomes a new car.</summary>
+    public DriverProfile driver = DriverProfile.Default;
+
+    // Driver state: a "go" decision on an amber is latched for this approach, the
+    // launch delay after the way ahead clears, the merge decision when the player's
+    // bus pulls out, and how long the car has been held up behind the bus.
+    int signalCommittedFrom = -1, signalCommittedTo = -1;
+    bool holdingForSignal;
+    float launchDelayTimer = -1f;
+    float mergeDecisionTimer;
+    bool mergeYielding, mergeRefusing;
+    float signalWaitSeconds;
+    float stuckBehindBusSeconds;
+    float hornCooldown;
 
     /// <summary>
     /// Lateral pure-pursuit gain. The old 2.5 pushed the aim point 3.5x the
@@ -267,6 +281,7 @@ public class AIVehicleController : MonoBehaviour
         overtakeCooldown = 0f;
         emergencyYieldTimer = 0f;
         recoveryLaneTimer = 0f;
+        ResetDriverState();
         laneDisciplineTimer = Mathf.Max(0f, laneDisciplineDelaySeconds);
         plannedNextNodeIndex = -1;
         junctionTurnGraceTimer = 0f;
@@ -602,7 +617,9 @@ public class AIVehicleController : MonoBehaviour
 
         float desiredSpeed = ResolveDesiredSpeedKmh();
         float safeSpeed = ApplyTrafficAndFollowingRules(desiredSpeed);
+        safeSpeed = ApplyLaunchReaction(safeSpeed);
         MoveVehicle(travelDir, safeSpeed);
+        UpdateHorn();
 
         // Post-movement road clamp: the velocity set by MoveVehicle can carry a
         // body onto the verge during a turn or lane change. Snap it back onto
@@ -756,7 +773,8 @@ public class AIVehicleController : MonoBehaviour
                 float halfLane = Mathf.Max(1.5f, vehicleWidth * .5f + .65f);
                 if (TrafficParticipant.TryFindAhead(transform, scan, halfLane,
                         out TrafficParticipant leader, out float gap) &&
-                    ShouldStartOvertake(desired, leader.SpeedKmh, gap, safeFollowingDistance, true,
+                    ShouldStartOvertake(desired, leader.SpeedKmh, gap,
+                        safeFollowingDistance * Mathf.Max(0.3f, driver.overtakeEagerness), true,
                         distanceToJunction))
                 {
                     float passSide = LaneOffsetDelta(roadGraph, currentNodeIndex, targetNodeIndex,
@@ -823,7 +841,7 @@ public class AIVehicleController : MonoBehaviour
         passTarget = null;
         overtakeLaneIndex = -1;
         laneShiftTarget = 0f;
-        overtakeCooldown = Mathf.Max(0f, overtakeCooldownSeconds);
+        overtakeCooldown = Mathf.Max(0f, overtakeCooldownSeconds) / Mathf.Max(0.3f, driver.overtakeEagerness);
         returningToCruiseLane = roadGraph != null &&
             roadGraph.IsValidNode(currentNodeIndex) && roadGraph.IsValidNode(targetNodeIndex);
     }
@@ -926,7 +944,8 @@ public class AIVehicleController : MonoBehaviour
         lastProgressPosition = transform.position;
         recoveryLaneTimer = Mathf.Max(0f, recoveryLaneTimer - Time.fixedDeltaTime);
         if (recoveryLaneTimer <= 0f && !isOvertaking && !isYieldingToEmergency) laneShiftTarget = 0f;
-        bool legitimateStop = isYieldingToEmergency || roadGraph.IsRedSignal(currentNodeIndex, targetNodeIndex) || TrafficParticipant.HasVehicleAhead(transform, safeFollowingDistance + 2f);
+        bool legitimateStop = isYieldingToEmergency || holdingForSignal || launchDelayTimer > 0f || mergeYielding ||
+            roadGraph.IsRedSignal(currentNodeIndex, targetNodeIndex) || TrafficParticipant.HasVehicleAhead(transform, safeFollowingDistance + 2f);
         if (moved > 0.04f || currentSpeedKmh > 2f || legitimateStop) { stuckSeconds = 0f; return; }
         stuckSeconds += Time.fixedDeltaTime;
         float shiftLimit = Mathf.Max(overtakingLaneShift,
@@ -950,6 +969,146 @@ public class AIVehicleController : MonoBehaviour
         }
     }
 
+    // ── Driver behaviour ────────────────────────────────────────────────────
+
+    float EffectiveMaxAccel => maxAccel * Mathf.Clamp(driver.accelScale, 0.5f, 1.6f);
+
+    /// <summary>Bumper gap this driver keeps: long for a cautious driver, a tailgate for an aggressive one.</summary>
+    float FollowingClearance() => Mathf.Max(1.6f, (vehicleLength * 0.5f + 3f) * Mathf.Clamp(driver.gapScale, 0.4f, 2f));
+
+    void ResetDriverState()
+    {
+        signalCommittedFrom = signalCommittedTo = -1;
+        holdingForSignal = false;
+        launchDelayTimer = -1f;
+        mergeDecisionTimer = 0f;
+        mergeYielding = mergeRefusing = false;
+        signalWaitSeconds = 0f;
+        stuckBehindBusSeconds = 0f;
+    }
+
+    /// <summary>
+    /// The driver's call at the signal ahead. A decision to go through on amber
+    /// (or the first instant of red) is latched for this approach, so the car does
+    /// not slam on inside the junction when the lamp changes under it.
+    /// </summary>
+    bool MustStopForSignalAhead(float distanceToJunction, float stopLineClearance)
+    {
+        TrafficLight light = roadGraph.GetTrafficLight(currentNodeIndex, targetNodeIndex);
+        if (light == null || light.currentState == TrafficLight.LightState.Green)
+        {
+            signalCommittedFrom = signalCommittedTo = -1;
+            return false;
+        }
+        if (signalCommittedFrom == currentNodeIndex && signalCommittedTo == targetNodeIndex) return false;
+
+        // Emergency vehicles keep the old rule: always stop for red, go on amber.
+        if (vehicleType == VehicleType.Emergency) return light.IsRed();
+        bool stop = DriverBehaviour.MustStopForSignal(light.currentState, light.SecondsInState,
+            distanceToJunction - stopLineClearance, currentSpeedKmh / 3.6f, driver, maxBrake);
+        if (!stop)
+        {
+            signalCommittedFrom = currentNodeIndex;
+            signalCommittedTo = targetNodeIndex;
+        }
+        return stop;
+    }
+
+    /// <summary>
+    /// Reaction time: a stopped car does not move the instant the way ahead
+    /// clears. A queue therefore ripples away from a green light car by car,
+    /// quicker for an aggressive driver and slower for a cautious one.
+    /// </summary>
+    float ApplyLaunchReaction(float targetKmh)
+    {
+        if (currentSpeedKmh > 1f) { launchDelayTimer = -1f; return targetKmh; }
+        if (targetKmh <= 1f) { launchDelayTimer = -1f; return targetKmh; }
+        if (launchDelayTimer < 0f) launchDelayTimer = Mathf.Max(0f, driver.launchReactionSeconds);
+        launchDelayTimer -= Time.fixedDeltaTime;
+        return launchDelayTimer > 0f ? 0f : targetKmh;
+    }
+
+    /// <summary>
+    /// The player's bus pulling out of a stop into this car's lane. A driver who
+    /// yields holds back behind it; one who refuses keeps going (and closes the
+    /// gap), leaving the bus driver to wait or risk it. The decision is made once
+    /// per encounter, not re-rolled every step.
+    /// </summary>
+    float ApplyBusMergeResponse(float desiredKmh)
+    {
+        mergeDecisionTimer = Mathf.Max(0f, mergeDecisionTimer - Time.fixedDeltaTime);
+        TrafficParticipant bus = TrafficParticipant.Player;
+        float laneHalf = bus != null ? Mathf.Max(1.5f, roadGraph.GetLaneWidth(currentNodeIndex, targetNodeIndex) * 0.5f) : 0f;
+        bool canReact = bus != null && vehicleType != VehicleType.Emergency;
+        bool signalling = canReact &&
+            DriverBehaviour.IsBusSignallingIntoLane(transform.position, transform.forward,
+                bus.transform.position, bus.transform.forward, bus.PlayerVelocity, bus.length, laneHalf, LightSystem.PlayerSignal);
+        bool merging = canReact && (signalling ||
+            DriverBehaviour.IsBusMergingAhead(transform.position, transform.forward,
+                bus.transform.position, bus.PlayerVelocity, bus.length, laneHalf));
+
+        if (merging && mergeDecisionTimer <= 0f && !mergeYielding && !mergeRefusing)
+        {
+            bool yields = DriverBehaviour.YieldsToBus(driver, signalling);
+            mergeYielding = yields;
+            mergeRefusing = !yields;
+            if (mergeRefusing && driver.temperament == DriverTemperament.Aggressive)
+                TryHonk(angry: true);
+        }
+        if (merging) mergeDecisionTimer = 3f;
+        else if (mergeDecisionTimer <= 0f) mergeYielding = mergeRefusing = false;
+
+        // Courtesy has a limit: a bus left signalling at the stop without moving
+        // is waved off after a few seconds and the driver carries on.
+        bool waitingOnSignal = mergeYielding && signalling && bus.PlayerVelocity.magnitude < 0.4f;
+        signalWaitSeconds = waitingOnSignal ? signalWaitSeconds + Time.fixedDeltaTime : 0f;
+        if (waitingOnSignal && signalWaitSeconds > DriverBehaviour.SignalPatienceSeconds(driver))
+        {
+            mergeYielding = false;
+            mergeRefusing = true;
+            signalWaitSeconds = 0f;
+            TryHonk(angry: false);
+        }
+
+        if (bus == null) return desiredKmh;
+        if (mergeYielding)
+        {
+            // Hold back so the bus's rear has room to swing in ahead.
+            Vector3 forward = transform.forward; forward.y = 0f; forward.Normalize();
+            float busRearAhead = Vector3.Dot(bus.transform.position - transform.position, forward) - bus.length * 0.5f;
+            float hold = Mathf.Max(0f, busRearAhead - vehicleLength * 0.5f);
+            return Mathf.Min(desiredKmh, RealismRules.StoppingSpeedKmh(hold, FollowingClearance() + 2f, maxBrake * 0.5f));
+        }
+        // A driver who refuses simply does not hold back; the following rule still
+        // stops them hitting the bus once it is actually in their lane.
+        return desiredKmh;
+    }
+
+    /// <summary>Impatient drivers stuck behind the player's bus lean on the horn.</summary>
+    void UpdateHorn()
+    {
+        hornCooldown = Mathf.Max(0f, hornCooldown - Time.fixedDeltaTime);
+        TrafficParticipant bus = TrafficParticipant.Player;
+        bool stuck = false;
+        if (bus != null && currentSpeedKmh < 4f && !holdingForSignal &&
+            TrafficParticipant.TryFindAhead(transform, FollowingClearance() + 14f,
+                Mathf.Max(1.5f, vehicleWidth * 0.5f + .65f), out TrafficParticipant leader, out _))
+            stuck = leader == bus && bus.SpeedKmh < 4f;
+        stuckBehindBusSeconds = stuck ? stuckBehindBusSeconds + Time.fixedDeltaTime : 0f;
+
+        if (DriverBehaviour.ShouldHonk(driver, stuckBehindBusSeconds) && TryHonk(
+                angry: driver.temperament == DriverTemperament.Aggressive))
+            stuckBehindBusSeconds = 0f;
+    }
+
+    bool TryHonk(bool angry)
+    {
+        if (hornCooldown > 0f) return false;
+        if (!TrafficHorn.TryHonk(transform.position, angry, GetHashCode())) return false;
+        hornCooldown = TrafficHorn.PerCarCooldownSeconds;
+        return true;
+    }
+
     float ResolveDesiredSpeedKmh()
     {
         float speedLimit = roadGraph.GetSpeedLimitKmh(currentNodeIndex, targetNodeIndex);
@@ -970,7 +1129,7 @@ public class AIVehicleController : MonoBehaviour
         if (vehicleType == VehicleType.Truck || vehicleType == VehicleType.Bus)
             gradeFactor = 1f + Mathf.Clamp(grade, -0.25f, 0.02f); // heavy vehicles lose more uphill
 
-        return speedLimit * typeFactor * Mathf.Clamp(desiredSpeedFactor, 0.8f, 1.1f) * gradeFactor;
+        return speedLimit * typeFactor * DriverBehaviour.ClampSpeedFactor(desiredSpeedFactor) * gradeFactor;
     }
 
     float ApplyTrafficAndFollowingRules(float desiredSpeedKmh)
@@ -1005,13 +1164,18 @@ public class AIVehicleController : MonoBehaviour
             }
         }
 
-        // Every vehicle, including emergency types, must stop for red signals.
+        // Signals: what this driver does at the amber (and, for a red-runner, the
+        // first instant of red) is their own; everyone else stops for red.
         // The emergency-yield pull-over is handled separately by PullOverForEmergency.
-        if (roadGraph.IsRedSignal(currentNodeIndex, targetNodeIndex))
+        holdingForSignal = false;
+        float distToSignal = Vector3.Distance(transform.position, roadGraph.GetNodePosition(targetNodeIndex));
+        if (MustStopForSignalAhead(distToSignal, vehicleLength * 0.5f + 3f))
         {
-            float distToSignal = Vector3.Distance(transform.position, roadGraph.GetNodePosition(targetNodeIndex));
+            holdingForSignal = true;
             result = Mathf.Min(result, RealismRules.StoppingSpeedKmh(distToSignal, vehicleLength * 0.5f + 3f, maxBrake * 0.65f));
         }
+
+        result = ApplyBusMergeResponse(result);
 
         // Never enter a junction whose far side has no room for this body. Stopping
         // across the junction blocks the cross street, and a queue that spills round
@@ -1045,7 +1209,7 @@ public class AIVehicleController : MonoBehaviour
         Transform ignore = isOvertaking && passTarget != null && clearOfTarget
             ? passTarget.transform : null;
         return TrafficParticipant.LimitSpeed(transform, Mathf.Max(0f, result),
-            vehicleLength * 0.5f + 3f, maxBrake * 0.65f, ignore);
+            FollowingClearance(), maxBrake * 0.65f, ignore);
     }
 
     /// <summary>
@@ -1093,7 +1257,7 @@ public class AIVehicleController : MonoBehaviour
         float currentMs = currentSpeedKmh / 3.6f;
         IsBraking = targetMs < currentMs - 0.05f ||
                     (targetSpeedKmh <= 0.5f && currentSpeedKmh <= 1f);
-        float accel = targetMs >= currentMs ? maxAccel : maxBrake;
+        float accel = targetMs >= currentMs ? EffectiveMaxAccel : maxBrake;
         float newMs = Mathf.MoveTowards(currentMs, targetMs, accel * Time.fixedDeltaTime);
         // Resolve motion against the selected lane each step; never accumulate a
         // transform-space drift while a lane change is easing.
@@ -1160,7 +1324,7 @@ public class AIVehicleController : MonoBehaviour
             float targetForwardSpeed = newMs;
             float actualForwardSpeed = Vector3.Dot(rb.linearVelocity, forwardDir);
             float forwardAcceleration = Mathf.Clamp((targetForwardSpeed - actualForwardSpeed) / dt,
-                -Mathf.Max(0f, maxBrake), Mathf.Max(0f, maxAccel));
+                -Mathf.Max(0f, maxBrake), Mathf.Max(0f, EffectiveMaxAccel));
 
             float targetLateralSpeed = Vector3.Dot(velocity, side);
             float actualLateralSpeed = Vector3.Dot(rb.linearVelocity, side);

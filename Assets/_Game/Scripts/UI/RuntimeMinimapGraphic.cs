@@ -10,6 +10,9 @@ using UnityEngine.UI;
 /// Geometry is authored in world metres and projected through <see cref="ProjectWorld"/>
 /// so the projection stays a pure function that unit tests can pin down.
 /// </summary>
+// Graphic does not add a CanvasRenderer itself; without one nothing is drawn
+// when the component is added from code.
+[RequireComponent(typeof(CanvasRenderer))]
 public class RuntimeMinimapGraphic : MaskableGraphic
 {
     public BusController bus;
@@ -41,6 +44,14 @@ public class RuntimeMinimapGraphic : MaskableGraphic
     public int maxRoadSegments = 1200;
     [Tooltip("Metres the bus must move before the cached road set is re-queried.")]
     public float roadCacheRefreshMeters = 30f;
+    [Tooltip("Most mesh rebuilds per second. The whole map is regenerated on each one, so an uncapped rebuild every frame is wasted work at high frame rates and on mobile.")]
+    public float refreshRateHz = 30f;
+
+    float nextRefreshTime;
+    MissionManager livePathMission;
+    int livePathVersion = -1;
+    int livePathCount = -1;
+    Vector3[] livePathCache;
 
     readonly System.Collections.Generic.List<RoadSurfaceIndex.Segment> roadCache =
         new System.Collections.Generic.List<RoadSurfaceIndex.Segment>();
@@ -169,6 +180,10 @@ public class RuntimeMinimapGraphic : MaskableGraphic
             if (activeMission.busController != null) bus = activeMission.busController;
         }
         if (bus == null) bus = FindAnyObjectByType<BusController>();
+
+        float now = Time.unscaledTime;
+        if (now < nextRefreshTime) return;
+        nextRefreshTime = now + 1f / Mathf.Max(1f, refreshRateHz);
         SetVerticesDirty();
     }
 
@@ -187,9 +202,19 @@ public class RuntimeMinimapGraphic : MaskableGraphic
             var live = activeMission.ActiveGuidancePathPoints;
             if (live != null && live.Count >= 2)
             {
-                var copy = new Vector3[live.Count];
-                for (int i = 0; i < live.Count; i++) copy[i] = live[i];
-                return Decimate(copy, 1200);
+                // The guidance path only changes when the mission rebuilds it, so the
+                // decimated copy is reused until its version moves on.
+                if (livePathCache == null || livePathMission != activeMission ||
+                    livePathVersion != activeMission.GuidancePathVersion || livePathCount != live.Count)
+                {
+                    var copy = new Vector3[live.Count];
+                    for (int i = 0; i < live.Count; i++) copy[i] = live[i];
+                    livePathCache = Decimate(copy, 1200);
+                    livePathMission = activeMission;
+                    livePathVersion = activeMission.GuidancePathVersion;
+                    livePathCount = live.Count;
+                }
+                return livePathCache;
             }
 
             Vector3[] built = activeMission.GetGuidancePathPoints();

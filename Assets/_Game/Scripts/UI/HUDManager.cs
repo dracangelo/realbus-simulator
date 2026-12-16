@@ -1,6 +1,7 @@
 using System.Collections;
 using TMPro;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
@@ -34,6 +35,10 @@ public class HUDManager : MonoBehaviour
     TextMeshProUGUI destinationText, routeBadgeText, routeNameText, clockText, weatherText;
     Image speedNeedle, fuelNeedle, temperatureNeedle, progressFill, schedulePill, fuelBarFill;
     Image parkLamp, retarderLamp, doorLamp, alertLamp;
+    GameObject minimapPanel;
+    RuntimeMinimapGraphic minimap;
+    const string MinimapVisiblePrefsKey = "hud.minimap.visible";
+    public bool MinimapVisible => minimapPanel != null && minimapPanel.activeSelf;
     BusController bus;
     EngineTemperatureSystem temperature;
     FuelSystem fuel;
@@ -46,7 +51,9 @@ public class HUDManager : MonoBehaviour
     // That handed the GC a steady stream of small strings and rebuilt the HUD layout
     // 60 times a second for a speed value that changes a few times a s
     int shownSpeed = int.MinValue, shownGear = int.MinValue, shownEnergy = int.MinValue;
-    int shownTemperature = int.MinValue, shownPax = int.MinValue, shownCapacity = int.MinValue;
+    int shownEnergyWarning = -1;
+    Color fuelTextDefaultColor;
+    int shownTemperature = int.MinValue, shownPax = int.MinValue, shownCapacity = int.MinValue, shownMoodBand = int.MinValue;
     int shownClockMinute = int.MinValue;
     float routeTextTick;
     bool binding;
@@ -109,6 +116,7 @@ public class HUDManager : MonoBehaviour
         temperature = bus.GetComponent<EngineTemperatureSystem>();
         if (temperature == null) temperature = bus.gameObject.AddComponent<EngineTemperatureSystem>();
         if (canvas == null) BuildHUD();
+        if (minimap != null) { minimap.bus = bus; minimap.mission = mission; }
         renderedStopCount = -1;
         SetVisible(true);
         binding = false;
@@ -127,6 +135,7 @@ public class HUDManager : MonoBehaviour
         bool drivingState = mission == null || (mission.missionState != MissionState.Completed && mission.missionState != MissionState.Failed);
         if (canvas.gameObject.activeSelf != drivingState) canvas.gameObject.SetActive(drivingState);
         if (!drivingState) return;
+        if (Keyboard.current != null && Keyboard.current.mKey.wasPressedThisFrame) ToggleMinimap();
         passengers = PassengerManager.Instance;
         float speed = Mathf.Clamp(bus.currentSpeedKmh, 0f, 120f);
         int speedValue = Mathf.RoundToInt(speed);
@@ -151,6 +160,7 @@ public class HUDManager : MonoBehaviour
             fuelText.text = battery != null ? $"BATTERY  {energy:0}%" : $"FUEL  {energy:0}%";
         }
         if (fuelBarFill != null) fuelBarFill.fillAmount = Mathf.Clamp01(energy / 100f);
+        UpdateEnergyWarning(energy, battery != null);
         fuelNeedle.rectTransform.localEulerAngles = new Vector3(0f, 0f, Mathf.Lerp(130f, -130f, energy / 100f));
         float temp = temperature != null ? temperature.currentTemperatureC : 80f;
         if (temperature != null && WeatherSystem.Instance != null) temperature.ambientTemperatureC = WeatherSystem.Instance.temperature;
@@ -165,11 +175,15 @@ public class HUDManager : MonoBehaviour
 
         int pax = passengers != null ? passengers.currentPassengers : 0;
         int capacity = passengers != null ? passengers.GetMaxCapacity() : 0;
-        if (pax != shownPax || capacity != shownCapacity)
+        // Satisfaction moves while driving (harsh braking, sway), not only at stops,
+        // so the mood band is part of the change check too.
+        int moodBand = PassengerFeedbackSystem.MoodBand(passengers != null ? passengers.averageSatisfaction : 1f);
+        if (pax != shownPax || capacity != shownCapacity || moodBand != shownMoodBand)
         {
             shownPax = pax;
             shownCapacity = capacity;
-            passengerText.text = $"{PassengerFeedbackSystem.MoodIcon(passengers != null ? passengers.averageSatisfaction : 1f)}  PASSENGERS  {pax}/{capacity}";
+            shownMoodBand = moodBand;
+            passengerText.text = $"{PassengerFeedbackSystem.MoodIconForBand(moodBand)}  PASSENGERS  {pax}/{capacity}";
         }
 
         // Section 3.4: gradient indicator on the HUD.
@@ -264,7 +278,11 @@ public class HUDManager : MonoBehaviour
         guidanceText.text = navigation;
         nextStopText.text = $"{mission.currentRoute.stops[index].stopName}  •  {mission.distanceToNextStop:0} m";
         float etaSeconds = mission.distanceToNextStop / Mathf.Max(4.2f, speed / 3.6f);
-        etaText.text = $"{Localization.Get("hud.routeNav")}  •  ETA {FormatEta(etaSeconds)}";
+        var shift = DriverShiftSystem.Instance;
+        string lead = shift != null && shift.shiftActive
+            ? $"TRIP {shift.CurrentTripNumber}/{shift.plannedRouteCount}"
+            : Localization.Get("hud.routeNav");
+        etaText.text = $"{lead}  •  ETA {FormatEta(etaSeconds)}";
         progressFill.fillAmount = count > 1 ? Mathf.Clamp01(index / (float)(count - 1)) : 1f;
 
         PunctualityStatus status = ScheduleManager.Instance != null ? ScheduleManager.Instance.GetLiveStatus(index) : PunctualityStatus.OnTime;
@@ -275,6 +293,15 @@ public class HUDManager : MonoBehaviour
         if (renderedStopCount != count) { BuildStopMarkers(count); renderedStopCount = count; }
     }
 
+    /// <summary>Shows or hides the route minimap (M key). The choice persists between sessions.</summary>
+    public void ToggleMinimap()
+    {
+        if (minimapPanel == null) return;
+        bool visible = !minimapPanel.activeSelf;
+        minimapPanel.SetActive(visible);
+        PlayerPrefs.SetInt(MinimapVisiblePrefsKey, visible ? 1 : 0);
+    }
+
     public static string FormatGear(int gear) { return gear < 0 ? "R" : gear == 0 ? "D" : (gear + 1).ToString(); }
     public static string FormatEta(float seconds) { return seconds < 60f ? "<1 min" : Mathf.CeilToInt(seconds / 60f) + " min"; }
 
@@ -283,6 +310,33 @@ public class HUDManager : MonoBehaviour
         int total = Mathf.RoundToInt(Mathf.Repeat(minutes, 1440f));
         int hours = (total / 60) % 24;
         return $"{hours:00}:{total % 60:00}";
+    }
+
+    /// <summary>0 = fine, 1 = low (20% or less), 2 = critical (5% or less).</summary>
+    public static int EnergyWarningLevel(float percent)
+        => percent <= FuelSystem.CriticalWarningPercent ? 2 : percent <= FuelSystem.FuelWarningPercent ? 1 : 0;
+
+    /// <summary>
+    /// Turns the fuel readout amber at 20% and red at 5%, and says so once each
+    /// time the tank (or battery) crosses into a worse band.
+    /// </summary>
+    void UpdateEnergyWarning(float percent, bool electric)
+    {
+        int level = EnergyWarningLevel(percent);
+        if (level == shownEnergyWarning) return;
+        int previous = shownEnergyWarning;
+        shownEnergyWarning = level;
+
+        Color band = level == 2 ? UITheme.Error : level == 1 ? UITheme.Tertiary : UITheme.Success;
+        if (fuelBarFill != null) fuelBarFill.color = band;
+        if (fuelText != null) fuelText.color = level == 0 ? fuelTextDefaultColor : band;
+
+        if (level <= previous || level == 0) return;
+        string what = electric ? "Battery" : "Fuel";
+        string message = level == 2
+            ? $"{what} critical: {percent:0}% left. The bus will stop when it runs out."
+            : $"{what} low: {percent:0}% left. {(electric ? "Recharge" : "Refuel")} at a station or the depot.";
+        SubtitleManager.EnsureExists().Show("Dashboard", message, 4f);
     }
 
     public static string WeatherLabel(WeatherState state)
@@ -354,6 +408,7 @@ public class HUDManager : MonoBehaviour
         safeRoot = new GameObject("SafeArea", typeof(RectTransform), typeof(SafeAreaFitter)); safeRoot.transform.SetParent(c.transform, false);
 
         BuildNavigationCard();
+        BuildRouteMinimap();
         BuildDestinationSign();
         BuildNavigationBanner();
         BuildSpeedCluster();
@@ -389,6 +444,41 @@ public class HUDManager : MonoBehaviour
         etaText.color = UITheme.TextSecondary;
     }
 
+    // ── Left: live route minimap, under the route card ────────────────
+    // Heading-up and bus-centred: nearby streets, the route (the covered part
+    // dimmed), its stops and the next stop ringed. The pause and camera buttons
+    // (Phase7MenuController) sit in the strip just below it, from y = -340.
+    void BuildRouteMinimap()
+    {
+        RectTransform panel = CirclePanel("RouteMinimap", safeRoot.transform,
+            new Vector2(0f, 1f), new Vector2(0f, 1f), 200f, new Vector2(20f, -128f), UITheme.BusAmber);
+        minimapPanel = panel.gameObject;
+
+        GameObject mapObject = new GameObject("MinimapGraphic", typeof(RectTransform), typeof(RuntimeMinimapGraphic));
+        mapObject.transform.SetParent(panel, false);
+        RectTransform mapRect = mapObject.GetComponent<RectTransform>();
+        mapRect.anchorMin = Vector2.zero;
+        mapRect.anchorMax = Vector2.one;
+        mapRect.offsetMin = new Vector2(3f, 3f);
+        mapRect.offsetMax = new Vector2(-3f, -3f);
+
+        minimap = mapObject.GetComponent<RuntimeMinimapGraphic>();
+        minimap.bus = bus;
+        minimap.mission = mission;
+        minimap.route = GameState.Instance != null ? GameState.Instance.selectedRoute : null;
+        minimap.staticRouteOverview = false;
+        minimap.rotateWithHeading = true;
+        minimap.worldRadiusMeters = 400f;
+        minimap.color = new Color(0.025f, 0.04f, 0.055f, 0.97f);
+        minimap.routeColor = UITheme.Accent;
+        minimap.routeTrailColor = UITheme.WithAlpha(UITheme.Accent, 0.28f);
+        minimap.busColor = UITheme.Secondary;
+        minimap.nextStopColor = UITheme.Success;
+        minimap.raycastTarget = false;
+
+        minimapPanel.SetActive(PlayerPrefs.GetInt(MinimapVisiblePrefsKey, 1) == 1);
+    }
+
     // ── Top-centre: amber LED destination sign ────────────────────────
     void BuildDestinationSign()
     {
@@ -396,20 +486,32 @@ public class HUDManager : MonoBehaviour
         Image ledStripe = Box("LedStripe", sign, new Vector2(10f, 0f), new Vector2(6f, 44f), UITheme.BusAmberDim);
         ledStripe.rectTransform.anchorMin = ledStripe.rectTransform.anchorMax = new Vector2(0f, 0.5f);
         ledStripe.rectTransform.pivot = new Vector2(0f, 0.5f);
-        destinationText = Text("Destination", sign, "ROUTE", 24, TextAlignmentOptions.Left, new Vector2(26f, 0f), new Vector2(380f, 34f));
+        destinationText = Text("Destination", sign, "ROUTE", 24, TextAlignmentOptions.Left, new Vector2(26f, 0f), new Vector2(344f, 34f));
         destinationText.rectTransform.anchorMin = destinationText.rectTransform.anchorMax = new Vector2(0f, 0.5f);
         destinationText.rectTransform.pivot = new Vector2(0f, 0.5f);
         destinationText.color = UITheme.BusAmber;
         destinationText.font = UITheme.GetFont(UITheme.FontWeight.Bold);
         FitSingleLine(destinationText);
 
-        clockText = Text("Clock", sign, "08:00", 22, TextAlignmentOptions.Right, new Vector2(-18f, 10f), new Vector2(150f, 30f));
+        clockText = Text("Clock", sign, "08:00", 22, TextAlignmentOptions.Right, new Vector2(-56f, 10f), new Vector2(150f, 30f));
         clockText.rectTransform.anchorMin = clockText.rectTransform.anchorMax = new Vector2(1f, 0.5f); clockText.rectTransform.pivot = new Vector2(1f, 0.5f);
         // Wide enough for the wind readout below the temperature; the right pivot lets
         // it grow leftwards instead of running into the clock above it.
-        weatherText = Text("Weather", sign, "CLEAR 20°", 12, TextAlignmentOptions.Right, new Vector2(-18f, -14f), new Vector2(210f, 22f));
+        weatherText = Text("Weather", sign, "CLEAR 20°", 12, TextAlignmentOptions.Right, new Vector2(-56f, -14f), new Vector2(210f, 22f));
         weatherText.rectTransform.anchorMin = weatherText.rectTransform.anchorMax = new Vector2(1f, 0.5f); weatherText.rectTransform.pivot = new Vector2(1f, 0.5f);
         weatherText.color = UITheme.TextMuted;
+
+        // Weather icon in the sign's right-hand corner, beside the clock and label.
+        GameObject iconObject = new GameObject("WeatherIcon", typeof(RectTransform), typeof(WeatherIconGraphic), typeof(WeatherUI));
+        iconObject.transform.SetParent(sign, false);
+        RectTransform iconRect = iconObject.GetComponent<RectTransform>();
+        iconRect.anchorMin = iconRect.anchorMax = new Vector2(1f, 0.5f);
+        iconRect.pivot = new Vector2(1f, 0.5f);
+        iconRect.anchoredPosition = new Vector2(-14f, 0f);
+        iconRect.sizeDelta = new Vector2(36f, 36f);
+        WeatherIconGraphic icon = iconObject.GetComponent<WeatherIconGraphic>();
+        icon.raycastTarget = false;
+        iconObject.GetComponent<WeatherUI>().icon = icon;
     }
 
     // ── Top-centre: turn instruction, next stop and route progress ────
@@ -504,6 +606,7 @@ public class HUDManager : MonoBehaviour
         vitalsHeader.rectTransform.pivot = new Vector2(0f, 0.5f);
 
         fuelText = Text("Fuel", panel, "FUEL  100%", 13, TextAlignmentOptions.Left, new Vector2(14f, -32f), new Vector2(232f, 20f));
+        fuelTextDefaultColor = fuelText.color;
         fuelText.rectTransform.anchorMin = fuelText.rectTransform.anchorMax = new Vector2(0f, 1f); fuelText.rectTransform.pivot = new Vector2(0f, 0.5f);
 
         Image fuelTrack = Box("FuelTrack", panel, new Vector2(14f, -52f), new Vector2(232f, 8f), UITheme.SurfaceBright);

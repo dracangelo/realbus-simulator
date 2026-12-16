@@ -1,15 +1,18 @@
 using TMPro;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 public class ScheduleDebugOverlay : MonoBehaviour
 {
     public TextMeshProUGUI overlayText;
-    public KeyCode toggleKey = KeyCode.F3;
+    // Input System key: the project runs with the legacy Input Manager disabled,
+    // where UnityEngine.Input throws every frame.
+    public Key toggleInputKey = Key.F3;
     public bool visible;
 
     void Update()
     {
-        if (Input.GetKeyDown(toggleKey))
+        if (Keyboard.current != null && Keyboard.current[toggleInputKey].wasPressedThisFrame)
             visible = !visible;
 
         if (overlayText == null)

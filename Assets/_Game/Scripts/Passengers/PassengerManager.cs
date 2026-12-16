@@ -84,6 +84,15 @@ public class PassengerManager : MonoBehaviour
     float animationTimer;
     float satisfactionTimer;
     public IReadOnlyList<PassengerAgent> OnboardPassengers => onboardPassengers;
+
+    /// <summary>Nudges every passenger on board by a satisfaction change (cabin heat, the A/C).</summary>
+    public void ApplyCabinComfort(float satisfactionDelta)
+    {
+        if (satisfactionDelta == 0f) return;
+        for (int i = 0; i < onboardPassengers.Count; i++)
+            if (onboardPassengers[i] != null)
+                onboardPassengers[i].satisfaction = Mathf.Clamp01(onboardPassengers[i].satisfaction + satisfactionDelta);
+    }
     public IReadOnlyList<PassengerAgent> AlightingPassengers => alightingPassengers;
     public IReadOnlyList<PassengerAgent> WaitingPassengers => waitingPassengers;
     public Vector3 WaitingPlatformWorld { get; private set; }
@@ -268,13 +277,20 @@ public class PassengerManager : MonoBehaviour
         roadGradeAccelG = busController.CurrentRoadGrade * 9.81f * 0.35f;
     }
 
+    /// <summary>
+    /// The pull a standing passenger feels along the bus (m/s²; + is forward).
+    /// It opposes the bus's acceleration: braking throws them forward, pulling
+    /// away leans them back. On a grade (+ = uphill) gravity adds a pull towards
+    /// the low end of the floor: uphill leans them back, downhill forward.
+    /// </summary>
+    public static float StandingSwayAcceleration(float longitudinalAcceleration, float gradeAcceleration)
+        => -longitudinalAcceleration - gradeAcceleration;
+
     void UpdateOnboardPassengerDynamics()
     {
         if (onboardPassengers.Count == 0) return;
 
-        // Standing passengers sway opposite bus acceleration/deceleration, plus
-        // the grade pull: uphill leans them back, downhill leans them forward.
-        float swayAccel = -longitudinalAcceleration + roadGradeAccelG;
+        float swayAccel = StandingSwayAcceleration(longitudinalAcceleration, roadGradeAccelG);
         foreach (var passenger in onboardPassengers)
         {
             if (passenger == null) continue;

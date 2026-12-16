@@ -957,6 +957,8 @@ public class SaveManager : MonoBehaviour
         state.engineHours = source.engineHours;
         state.doorFunctionOperational = source.doorFunctionOperational;
         state.exteriorLightsOperational = source.exteriorLightsOperational;
+        state.workshopDefects = source.workshopDefects != null ? (string[])source.workshopDefects.Clone() : new string[0];
+        state.tyreAxleCount = Mathf.Clamp(source.tyreAxleCount, 2, 3);
         state.axleTyreWearNormalized = source.axleTyreWearNormalized != null
             ? (float[])source.axleTyreWearNormalized.Clone()
             : new float[] { 0.06f, 0.08f, 0.08f };

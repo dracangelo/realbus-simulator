@@ -77,11 +77,13 @@
     <Compile Include="Assets/_Game/Scripts/Traffic/TrafficDebugHUD.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/BusFleetManager.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/FuelSystem.cs" />
+    <Compile Include="Assets/_Game/Scripts/UI/StarRatingGraphic.cs" />
     <Compile Include="Assets/_Game/Scripts/Traffic/CityTrafficSignals.cs" />
     <Compile Include="Assets/_Game/Scripts/Passengers/PassengerVisual.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/ResponsiveModalFitter.cs" />
     <Compile Include="Assets/_Game/Scripts/OSM/OverpassResponse.cs" />
     <Compile Include="Assets/_Game/Scripts/Debug/RuntimeSpawnLogger.cs" />
+    <Compile Include="Assets/_Game/Scripts/Bus/VehicleBodyFrame.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/RankUpSequence.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/WheelVisualSync.cs" />
     <Compile Include="Assets/_Game/Scripts/OSM/OSMBuildingMeshBuilder.cs" />
@@ -90,6 +92,7 @@
     <Compile Include="Assets/_Game/Scripts/UI/PassengerCountUI.cs" />
     <Compile Include="Assets/_Game/Scripts/Progress/XPSystem.cs" />
     <Compile Include="Assets/_Game/Scripts/Progress/DailyChallengeManager.cs" />
+    <Compile Include="Assets/_Game/Scripts/Traffic/TrafficHorn.cs" />
     <Compile Include="Assets/_Game/Scripts/City/CountryDefinition.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/MissionResult.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/FreeDriveSession.cs" />
@@ -108,13 +111,16 @@
     <Compile Include="Assets/_Game/Scripts/Bus/RoadSurfaceFrictionController.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/SafeAreaFitter.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/RoadModuleCatalog.cs" />
+    <Compile Include="Assets/_Game/Scripts/UI/ControlGlyphGraphic.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/AccessibilityManager.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/BatterySystem.cs" />
+    <Compile Include="Assets/_Game/Scripts/UI/ShiftInspectionCard.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/FreeDriveUI.cs" />
     <Compile Include="Assets/_Game/Scripts/Traffic/RoadTrafficBridge.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/Localization.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/MissionState.cs" />
     <Compile Include="Assets/_Game/Scripts/Weather/Weathersystem.cs" />
+    <Compile Include="Assets/_Game/Scripts/Bus/DoorSystem.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/SkyReflectionEnvironment.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/PassengerLoadDynamics.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/PhysicsTestTrack.cs" />
@@ -130,8 +136,10 @@
     <Compile Include="Assets/_Game/Scripts/Weather/WindSystem.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/BusStabilityAssist.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/BusController.cs" />
+    <Compile Include="Assets/_Game/Scripts/UI/WaybillSlip.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/BusStopPosterBuilder.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/CoordinateConverter.cs" />
+    <Compile Include="Assets/_Game/Scripts/Map/ShiftBayReturn.cs" />
     <Compile Include="Assets/_Game/Scripts/Traffic/TrafficVehicleLamps.cs" />
     <Compile Include="Assets/_Game/Scripts/OSM/OvertureBuildingConverter.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/XPBar.cs" />
@@ -142,6 +150,7 @@
     <Compile Include="Assets/_Game/Scripts/UI/RuntimeMinimapGraphic.cs" />
     <Compile Include="Assets/_Game/Scripts/Traffic/AIBusScheduleSpawner.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/DrivingAssistSystem.cs" />
+    <Compile Include="Assets/_Game/Scripts/Traffic/DriverProfile.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/RoadGeometryLod.cs" />
     <Compile Include="Assets/_Game/Scripts/Passengers/PassengerAgent.cs" />
     <Compile Include="Assets/_Game/Scripts/Util/TrafficPresentationCull.cs" />
@@ -174,6 +183,7 @@
     <Compile Include="Assets/_Game/Scripts/City/RuntimeCityContentDownloader.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/StreetFurnitureLayout.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/BusDepotManager.cs" />
+    <Compile Include="Assets/_Game/Scripts/Bus/BrakeSystem.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/OfflineMapsUI.cs" />
     <Compile Include="Assets/_Game/Scripts/Weather/SkyEnvironmentController.cs" />
     <Compile Include="Assets/_Game/Scripts/City/PlayerCityLibrary.cs" />
@@ -183,6 +193,7 @@
     <Compile Include="Assets/_Game/Scripts/Weather/FogController.cs" />
     <Compile Include="Assets/_Game/Scripts/OSM/RouteCorridorPlanner.cs" />
     <Compile Include="Assets/_Game/Scripts/Traffic/TrafficParticipant.cs" />
+    <Compile Include="Assets/_Game/Scripts/Bus/TicketMachine.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/ScoreDisplay.cs" />
     <Compile Include="Assets/_Game/Scripts/City/CityManager.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/CountrySelectUI.cs" />
@@ -192,6 +203,7 @@
     <Compile Include="Assets/_Game/Scripts/Traffic/TrafficLight.cs" />
     <Compile Include="Assets/_Game/Scripts/Util/ViewPriority.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/ScheduleDebugOverlay.cs" />
+    <Compile Include="Assets/_Game/Scripts/Bus/BusControls.cs" />
     <Compile Include="Assets/_Game/Scripts/Passengers/PassengerFeedbackSystem.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/UIFonts.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/SceneBootstrap.cs" />
@@ -226,6 +238,7 @@
     <Compile Include="Assets/_Game/Scripts/Map/GasStationForecourt.cs" />
     <Compile Include="Assets/_Game/Scripts/OSM/OSMTypes.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/RoadSurfaceIndex.cs" />
+    <Compile Include="Assets/_Game/Scripts/Bus/CockpitDashboard.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/StreetTextureLibrary.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/MobilePerformanceManager.cs" />
     <Compile Include="Assets/_Game/Scripts/OSM/OSMParser.cs" />
@@ -239,6 +252,7 @@
     <Compile Include="Assets/_Game/Scripts/Passengers/PassengerStoryManager.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/GuardrailBuilder.cs" />
     <Compile Include="Assets/_Game/Scripts/OSM/OverpassQueryBuilder.cs" />
+    <Compile Include="Assets/_Game/Scripts/Bus/ClimateSystem.cs" />
     <Compile Include="Assets/_Game/Scripts/Passengers/PassengerReactionLibrary.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/SettingsManager.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/LiveCityCatalog.cs" />
@@ -264,6 +278,7 @@
     <Compile Include="Assets/_Game/Scripts/Map/CinematicColorGrade.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/StreetFurnitureCatalog.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/VehicleDistanceLod.cs" />
+    <Compile Include="Assets/_Game/Scripts/Audio/ControlSounds.cs" />
     <Compile Include="Assets/_Game/Scripts/Util/SceneryLodPolicy.cs" />
     <Compile Include="Assets/_Game/Scripts/City/CitySelector.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/CosmeticDamageSystem.cs" />
@@ -274,6 +289,7 @@
     <Compile Include="Assets/_Game/Scripts/UI/VisualQualityController.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/RoadSurfaceDetector.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/ImportedFoliageVariation.cs" />
+    <Compile Include="Assets/_Game/Scripts/Bus/BusWipers.cs" />
     <Compile Include="Assets/_Game/Scripts/Util/UrbanMaterials.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/CityPredownloader.cs" />
     <Compile Include="Assets/_Game/Scripts/Traffic/TrafficModelRules.cs" />
@@ -288,6 +304,7 @@
     <Compile Include="Assets/_Game/Scripts/Map/GasStationServicePoint.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/DriverShiftSystem.cs" />
     <Compile Include="Assets/_Game/Scripts/OSM/BuildingCatalog.cs" />
+    <Compile Include="Assets/_Game/Scripts/Bus/LightSystem.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/RoadNetworkSurface.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/AmbientCrowdIdleMotion.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/StopTrigger.cs" />
@@ -307,7 +324,9 @@
     <Compile Include="Assets/_Game/Scripts/OSM/RoadRoutePathBuilder.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/CitySelectUI.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/UIAnimator.cs" />
+    <Compile Include="Assets/_Game/Scripts/Bus/WiperSystem.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/CockpitInteractionPanel.cs" />
+    <Compile Include="Assets/_Game/Scripts/UI/WeatherIconGraphic.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="Assets/_Game/Shaders/RealBusLightPool.shader" />

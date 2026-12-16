@@ -84,6 +84,8 @@ public class BusController : MonoBehaviour
              "a hydrodynamic retarder cannot hold a stopped bus.")]
     [Min(1f)] public float retarderFullEffectKmh = 35f;
     private bool retarderActive = false;
+    [Tooltip("Retarder stalk position the driver selects, 1-3. The retarder applies this share of its full torque.")]
+    [Range(1, 3)] public int retarderStage = 3;
     // Speed the auto-retarder holds on a descent: the speed it engaged at.
     private float retarderHoldKmh;
     // Set while the retarder is on because of a descent rather than the driver, so
@@ -107,6 +109,8 @@ public class BusController : MonoBehaviour
     [Range(-0.2f, 0f)] public float descentBrakeFadeGrade = -0.04f;
     [Range(0f, 5f)] public float descentBrakeFadeMultiplier = 2f;
     private float brakeEffectiveness = 1f;
+    /// <summary>Brake torque left by pad wear, set by <see cref="MaintenanceSystem"/> (1 = new pads).</summary>
+    public float BrakeWearFactor { get; set; } = 1f;
 
     [Header("Hill Start")]
     [Tooltip("When stopped on an uphill steeper than this grade, hold the bus stationary for this many seconds after throttle is applied so it does not roll back.")]
@@ -429,9 +433,16 @@ public class BusController : MonoBehaviour
             {
                 if (transmissionData != null && keyboard.eKey.wasPressedThisFrame) ManualShift(up: true);
                 if (transmissionData != null && keyboard.qKey.wasPressedThisFrame) ManualShift(up: false);
-                if (keyboard.rKey.wasPressedThisFrame) ToggleRetarder();
-                if (keyboard.pKey.wasPressedThisFrame) SetParkingBrake(!parkingBrakeActive);
-                if (keyboard.hKey.wasPressedThisFrame) HonkHorn();
+                // Same functions the HUD buttons and the dashboard switches call.
+                var controls = BusControls.For(this);
+                if (keyboard.rKey.wasPressedThisFrame) controls.Activate(BusControl.Retarder, ControlSource.Keyboard);
+                if (keyboard.pKey.wasPressedThisFrame) controls.Activate(BusControl.ParkingBrake, ControlSource.Keyboard);
+                if (keyboard.hKey.wasPressedThisFrame) controls.Activate(BusControl.Horn, ControlSource.Keyboard);
+                if (keyboard.commaKey.wasPressedThisFrame) controls.Activate(BusControl.IndicatorLeft, ControlSource.Keyboard);
+                if (keyboard.periodKey.wasPressedThisFrame) controls.Activate(BusControl.IndicatorRight, ControlSource.Keyboard);
+                if (keyboard.slashKey.wasPressedThisFrame) controls.Activate(BusControl.Hazard, ControlSource.Keyboard);
+                if (keyboard.kKey.wasPressedThisFrame) controls.Activate(BusControl.Kneel, ControlSource.Keyboard);
+                if (keyboard.lKey.wasPressedThisFrame) controls.Activate(BusControl.InteriorLights, ControlSource.Keyboard);
                 if (keyboard.xKey.wasPressedThisFrame) SelectReverse(! (transmissionData != null && transmissionData.currentGear < 0));
             }
         }
@@ -706,7 +717,7 @@ public class BusController : MonoBehaviour
             absBrakePressure = new float[allWheels.Length];
             for (int i = 0; i < absBrakePressure.Length; i++) absBrakePressure[i] = 1f;
         }
-        float baseBrake = maxBrakeTorque * (ServiceBrakeInterlock ? 1f : Mathf.Max(Mathf.Clamp01(BrakePedal), Mathf.Clamp01(AssistBrakeFloor))) * brakeEffectiveness / count;
+        float baseBrake = maxBrakeTorque * (ServiceBrakeInterlock ? 1f : Mathf.Max(Mathf.Clamp01(BrakePedal), Mathf.Clamp01(AssistBrakeFloor))) * brakeEffectiveness * Mathf.Clamp01(BrakeWearFactor) / count;
         for (int i = 0; i < allWheels.Length; i++)
         {
             WheelCollider wheel = allWheels[i];
@@ -799,7 +810,7 @@ public class BusController : MonoBehaviour
             engineBrakeCrankTorque, transmissionData.GetCurrentRatio(), transmissionData.differentialRatio);
         if (retarderActive)
         {
-            float share = retarderAutoEngaged ? AutoRetarderShare(currentSpeedKmh, retarderHoldKmh) : 1f;
+            float share = retarderAutoEngaged ? AutoRetarderShare(currentSpeedKmh, retarderHoldKmh) : RetarderStageShare(retarderStage);
             resistance += share * RetarderWheelTorque(retarderStrength, currentSpeedKmh, retarderFullEffectKmh);
         }
         // Passive brakes oppose wheel rotation in both forward and reverse and cannot propel the bus.
@@ -978,7 +989,42 @@ public class BusController : MonoBehaviour
 
     public void HonkHorn()
     {
-        if (hornAudio != null) hornAudio.Play();
+        // Not every bus is set up with a horn source: give it the synthesised one.
+        if (hornAudio == null)
+        {
+            var hornObject = new GameObject("Horn");
+            hornObject.transform.SetParent(transform, false);
+            hornObject.transform.localPosition = new Vector3(0f, 1f, vehicleLength * 0.45f);
+            hornAudio = hornObject.AddComponent<AudioSource>();
+            hornAudio.playOnAwake = false;
+            hornAudio.spatialBlend = 0.6f;
+        }
+        if (hornAudio.clip == null)
+            hornAudio.clip = ProceduralAudio.ToClip("BusHorn", ProceduralAudio.CarHorn(0.7f, 277f, 349f, 0.8f), false);
+        hornAudio.Play();
+    }
+
+    public bool HornSounding => hornAudio != null && hornAudio.isPlaying;
+
+    /// <summary>The retarder as the driver sees it: 0 off, or the stalk stage 1-3 it is applying.</summary>
+    public int RetarderLevel => retarderActive ? (retarderAutoEngaged ? 3 : Mathf.Clamp(retarderStage, 1, 3)) : 0;
+
+    /// <summary>Share of full retarder torque at a stalk stage: a third per stage.</summary>
+    public static float RetarderStageShare(int stage) => Mathf.Clamp(stage, 0, 3) / 3f;
+
+    /// <summary>
+    /// Sets the retarder stalk: 0 releases it, 1-3 engages it at that stage. Like
+    /// <see cref="ToggleRetarder"/>, the driver then owns it and the downhill
+    /// automatic stays out of the way.
+    /// </summary>
+    public void SetRetarderLevel(int level)
+    {
+        level = Mathf.Clamp(level, 0, 3);
+        if (level > 0) retarderStage = level;
+        bool active = level > 0;
+        retarderAutoSuppressed = !active && retarderAutoEngaged;
+        retarderActive = active;
+        retarderAutoEngaged = false;
     }
 
     public void RequestKneelingSuspension(bool active)

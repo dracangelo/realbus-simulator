@@ -10,6 +10,7 @@ public class SnowController : MonoBehaviour
     public Material groundMaterial;
     public string snowBlendProperty = "_SnowBlend";
     private float currentSnowAccumulation = 0f;
+    Coroutine meltRoutine;
 
     [Header("Snow Audio")]
     public AudioSource snowAudio;
@@ -180,7 +181,17 @@ public class SnowController : MonoBehaviour
 
     public void SetSnow(WeatherState state, float intensity)
     {
-        StopAll();
+        // Called every frame through a weather transition, so it must be idempotent:
+        // stop only the systems this state does not use, and never stack melt routines.
+        bool snowing = state == WeatherState.Snow || state == WeatherState.Blizzard;
+        if (!snowing) StopAll();
+        else
+        {
+            ParticleSystem active = state == WeatherState.Blizzard ? (blizzardParticles ?? snowParticles) : snowParticles;
+            if (snowParticles != null && snowParticles != active) snowParticles.Stop();
+            if (blizzardParticles != null && blizzardParticles != active) blizzardParticles.Stop();
+            if (meltRoutine != null) { StopCoroutine(meltRoutine); meltRoutine = null; }
+        }
 
         switch (state)
         {
@@ -198,7 +209,8 @@ public class SnowController : MonoBehaviour
 
             default:
                 // Melt snow gradually
-                StartCoroutine(MeltSnow());
+                if (meltRoutine == null && currentSnowAccumulation > 0f)
+                    meltRoutine = StartCoroutine(MeltSnow());
                 break;
         }
     }
@@ -208,7 +220,7 @@ public class SnowController : MonoBehaviour
         if (ps == null) return;
         var emission = ps.emission;
         emission.rateOverTime = Mathf.Lerp(0, 300, intensity);
-        ps.Play();
+        if (!ps.isPlaying) ps.Play();
     }
 
     /// <summary>
@@ -256,10 +268,10 @@ public class SnowController : MonoBehaviour
     void SetAudio(AudioClip clip, float volume)
     {
         if (snowAudio == null || clip == null) return;
-        snowAudio.clip = clip;
+        if (snowAudio.clip != clip) snowAudio.clip = clip;
         snowAudio.volume = volume;
         snowAudio.loop = true;
-        snowAudio.Play();
+        if (!snowAudio.isPlaying) snowAudio.Play();
     }
 
     void AccumulateSnow(float amount)
@@ -296,5 +308,6 @@ public class SnowController : MonoBehaviour
             ApplySnowToGround(currentSnowAccumulation);
             yield return null;
         }
+        meltRoutine = null;
     }
 }

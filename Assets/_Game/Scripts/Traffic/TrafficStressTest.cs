@@ -75,7 +75,12 @@ public class TrafficStressTest : MonoBehaviour
         LastReportPath = Path.Combine(Application.persistentDataPath, "traffic-stress-" + System.DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + ".csv");
         File.WriteAllText(LastReportPath, csv.ToString());
         vehiclePool.SetForcedActiveCount(-1); Running = false;
-        Debug.Log("Traffic benchmark saved: " + LastReportPath);
+        // The cliff is the deliverable (Phase 5.2A: the maximum vehicle budget for the
+        // whole game), so it is reported, not just left in a field that dies with the scene.
+        string cliff = detectedCliffVehicleCount >= 0
+            ? $"cliff at {detectedCliffVehicleCount} active vehicles (below 30 FPS or a {cliffThresholdPercentDrop:F0}% drop)"
+            : $"no cliff up to {limit} vehicles";
+        Debug.Log($"Traffic benchmark saved: {LastReportPath} | {SystemInfo.deviceModel} | {cliff}");
     }
     void OnDisable() { StopAllCoroutines(); if (Running && vehiclePool != null) vehiclePool.SetForcedActiveCount(-1); Running = false; }
 }

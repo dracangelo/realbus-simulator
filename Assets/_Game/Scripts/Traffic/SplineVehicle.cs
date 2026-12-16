@@ -31,6 +31,10 @@ public class SplineVehicle : MonoBehaviour
     public float overtakeCooldownSeconds = 4f;
     /// <summary>Per-driver cruise variation, written by VehiclePool. Matches the full-tier controller.</summary>
     public float desiredSpeedFactor = 1f;
+    /// <summary>This car's driver, shared with its full-tier controller. Written by VehiclePool.</summary>
+    public DriverProfile driver = DriverProfile.Default;
+    int signalCommittedFrom = -1, signalCommittedTo = -1;
+    bool holdingForSignal;
     /// <summary>Measured body width, written by VehiclePool. The spline tier uses it for the road-edge rail.</summary>
     public float vehicleWidth = 2f;
     /// <summary>Measured body length, written by VehiclePool. Junction approach and
@@ -92,6 +96,24 @@ public class SplineVehicle : MonoBehaviour
         ActiveSplineVehicles.Remove(this);
     }
 
+    /// <summary>The driver's call at the signal ahead; a "go" on amber is latched for this approach.</summary>
+    bool MustStopForSignalAhead(float distanceToStopLine, float speedMs)
+    {
+        TrafficLight light = roadGraph.GetTrafficLight(currentNodeIndex, targetNodeIndex);
+        if (light == null || light.currentState == TrafficLight.LightState.Green)
+        {
+            signalCommittedFrom = signalCommittedTo = -1;
+            return false;
+        }
+        if (signalCommittedFrom == currentNodeIndex && signalCommittedTo == targetNodeIndex) return false;
+        if (vehicleType == AIVehicleController.VehicleType.Emergency) return light.IsRed();
+
+        bool stop = DriverBehaviour.MustStopForSignal(light.currentState, light.SecondsInState,
+            distanceToStopLine, speedMs, driver, brakeKmhPerSec / 3.6f);
+        if (!stop) { signalCommittedFrom = currentNodeIndex; signalCommittedTo = targetNodeIndex; }
+        return stop;
+    }
+
     public void Init(AIRoadGraph graph, int currentNode, int targetNode, int lane, float initialSpeedKmh, int previousNode = -1)
     {
         roadGraph = graph;
@@ -119,6 +141,8 @@ public class SplineVehicle : MonoBehaviour
         overtakeCooldown = 0f;
         emergencyYieldSeconds = 0f;
         junctionTurnGraceTimer = 0f;
+        signalCommittedFrom = signalCommittedTo = -1;
+        holdingForSignal = false;
         laneDisciplineTimer = Mathf.Max(0f, laneDisciplineDelaySeconds);
     }
 
@@ -202,7 +226,7 @@ public class SplineVehicle : MonoBehaviour
 
         float distanceToJunction = Vector3.Distance(transform.position, nodeB);
         float desired = roadGraph.GetSpeedLimitKmh(currentNodeIndex, targetNodeIndex) *
-                        Mathf.Clamp(desiredSpeedFactor, 0.8f, 1.1f);
+                        DriverBehaviour.ClampSpeedFactor(desiredSpeedFactor);
         // Slow for the exit this car has already planned, not the shallowest exit
         // the junction happens to offer.
         int plannedNext = cachedPath.Count > 0 ? cachedPath.Peek() : -1;
@@ -264,12 +288,21 @@ public class SplineVehicle : MonoBehaviour
             Vector3.Dot(transform.forward, dir));
 
         if (emergencyYieldSeconds > 0f) desired = Mathf.Min(desired, 8f);
-        if (roadGraph.IsRedSignal(currentNodeIndex, targetNodeIndex) &&
-            distanceToJunction <= redLightStopDistance + vehicleLength)
+        // Same driver decision as the near-field tier (amber, and a red-runner's
+        // first instant of red). Looked at from far enough out to stop gently.
+        holdingForSignal = false;
         {
             float signalClearance = vehicleLength * .5f + 3f;
-            desired = Mathf.Min(desired, RealismRules.StoppingSpeedKmh(
-                distanceToJunction, signalClearance, brakeKmhPerSec / 3.6f * 0.65f));
+            float signalSpeedMs = speedKmh / 3.6f;
+            float signalLookahead = Mathf.Min(80f, Mathf.Max(redLightStopDistance + vehicleLength,
+                signalClearance + signalSpeedMs * signalSpeedMs / 3f));
+            if (distanceToJunction <= signalLookahead &&
+                MustStopForSignalAhead(distanceToJunction - signalClearance, signalSpeedMs))
+            {
+                holdingForSignal = true;
+                desired = Mathf.Min(desired, RealismRules.StoppingSpeedKmh(
+                    distanceToJunction, signalClearance, brakeKmhPerSec / 3.6f * 0.65f));
+            }
         }
 
         // The same "never block the box" rule as the full tier: hold at the stop
@@ -301,11 +334,13 @@ public class SplineVehicle : MonoBehaviour
             TrafficParticipant.IsLateralClear(transform, passTarget.transform);
         Transform ignore = IsOvertaking && passTarget != null && clearOfTarget
             ? passTarget.transform : null;
-        float frontLimited = TrafficParticipant.LimitSpeed(transform, desired, 5f,
+        float frontLimited = TrafficParticipant.LimitSpeed(transform, desired,
+            Mathf.Max(1.6f, 5f * Mathf.Clamp(driver.gapScale, 0.4f, 2f)),
             brakeKmhPerSec / 3.6f * 0.65f, ignore);
         IsBraking = frontLimited < speedKmh - 0.1f ||
                     (frontLimited <= 0.5f && speedKmh <= 1f);
-        float rate = frontLimited < speedKmh ? brakeKmhPerSec : accelKmhPerSec;
+        float rate = frontLimited < speedKmh ? brakeKmhPerSec
+            : accelKmhPerSec * Mathf.Clamp(driver.accelScale, 0.5f, 1.6f);
         speedKmh = Mathf.MoveTowards(speedKmh, frontLimited, rate * dt);
 
         float speedMs = speedKmh / 3.6f;
@@ -364,7 +399,7 @@ public class SplineVehicle : MonoBehaviour
     void UpdateStuckRecovery(float dt)
     {
         float moved = Vector3.Distance(transform.position, lastProgressPosition); lastProgressPosition = transform.position;
-        bool legitimateStop = emergencyYieldSeconds > 0f || roadGraph.IsRedSignal(currentNodeIndex, targetNodeIndex) || TrafficParticipant.HasVehicleAhead(transform, minHeadway + 2f);
+        bool legitimateStop = emergencyYieldSeconds > 0f || holdingForSignal || roadGraph.IsRedSignal(currentNodeIndex, targetNodeIndex) || TrafficParticipant.HasVehicleAhead(transform, minHeadway + 2f);
         if (moved > 0.025f || speedKmh > 1.5f || legitimateStop) { stuckSeconds = 0f; return; }
         stuckSeconds += dt;
         if (stuckSeconds >= 18f)
@@ -480,7 +515,7 @@ public class SplineVehicle : MonoBehaviour
                 if (TrafficParticipant.TryFindAhead(transform, scan, halfLane,
                         out TrafficParticipant leader, out float gap) &&
                     AIVehicleController.ShouldStartOvertake(desiredKmh, leader.SpeedKmh, gap,
-                        minHeadway, true, distanceToJunction))
+                        minHeadway * Mathf.Max(0.3f, driver.overtakeEagerness), true, distanceToJunction))
                 {
                     float passSide = AIVehicleController.LaneOffsetDelta(roadGraph,
                         currentNodeIndex, targetNodeIndex, laneIndex, passLane);
@@ -545,7 +580,7 @@ public class SplineVehicle : MonoBehaviour
         passTarget = null;
         overtakeLaneIndex = -1;
         laneShiftTarget = 0f;
-        overtakeCooldown = Mathf.Max(0f, overtakeCooldownSeconds);
+        overtakeCooldown = Mathf.Max(0f, overtakeCooldownSeconds) / Mathf.Max(0.3f, driver.overtakeEagerness);
         returningToCruiseLane = roadGraph != null &&
             roadGraph.IsValidNode(currentNodeIndex) && roadGraph.IsValidNode(targetNodeIndex);
     }

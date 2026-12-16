@@ -131,4 +131,22 @@ public class GameplayRulesTests
         }
         finally { Object.DestroyImmediate(go); }
     }
+
+    // Phase 4.4: an early bus must hold until its scheduled time, even with the doors shut.
+    [TestCase(0f, 10f, false, 0f, true)]    // passenger dwell still running
+    [TestCase(10f, 10f, false, 0f, false)]  // dwell done, on time: depart
+    [TestCase(2f, 10f, true, 0f, false)]    // driver closed doors, on time: depart now
+    [TestCase(2f, 10f, true, 45f, true)]    // driver closed doors, early: still held
+    [TestCase(12f, 10f, false, 45f, true)]  // dwell done, early: still held
+    [TestCase(12f, 10f, true, 0.4f, false)] // within tolerance of the scheduled time
+    public void EarlyArrivalHoldsUntilScheduledTime(float elapsed, float dwell, bool doorsClosed, float hold, bool expectKeepDwelling)
+    { Assert.AreEqual(expectKeepDwelling, MissionManager.ShouldKeepDwelling(elapsed, dwell, doorsClosed, hold)); }
+
+    [Test]
+    public void StarPopPeaksThenSettles()
+    {
+        Assert.Greater(MissionResultUI.StarPopScale(0f), 1.2f);
+        Assert.Greater(MissionResultUI.StarPopScale(0.05f), MissionResultUI.StarPopScale(0.15f));
+        Assert.AreEqual(1f, MissionResultUI.StarPopScale(1f), 0.0001f);
+    }
 }

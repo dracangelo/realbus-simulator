@@ -357,8 +357,7 @@ public class PedestrianSpawner : MonoBehaviour
 
     float GetTimeOfDayDensity()
     {
-        float now = ScheduleManager.Instance != null ? ScheduleManager.Instance.currentTimeMinutes : 12f * 60f;
-        return RealismRules.DailyDensity(now, peak: rushMultiplier);
+        return RealismRules.FootfallDensity(TimeOfDaySystem.WorldMinutes(), peak: rushMultiplier);
     }
 
     int GetActiveCountForCrossing(int index)

@@ -643,6 +643,8 @@ public class GameScriptsTests
         };
 
         shiftSystem.CompleteRoute(route, result, true);
+        Assert.That(shiftSystem.TryApplyShiftSummary(result), Is.False, "the bus is handed back in its bay before the summary");
+        shiftSystem.RecordBayReturn(BayReturnOutcome.ReversedIn);
         bool applied = shiftSystem.TryApplyShiftSummary(result);
 
         Assert.That(shiftSystem.shiftCompleted, Is.True);

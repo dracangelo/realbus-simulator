@@ -33,10 +33,11 @@ public class PassengerCountUI : MonoBehaviour
 
     string SatisfactionToEmoji(float sat)
     {
-        if (sat >= happyThreshold) return "😊";
-        if (sat >= neutralThreshold) return "😐";
-        if (sat >= unhappyThreshold) return "😕";
-        return "😠";
+        // Only faces TMP's EmojiOne sprite asset has; others render as boxes.
+        if (sat >= happyThreshold) return PassengerFeedbackSystem.MoodIconForBand(0);
+        if (sat >= neutralThreshold) return PassengerFeedbackSystem.MoodIconForBand(1);
+        if (sat >= unhappyThreshold) return PassengerFeedbackSystem.MoodIconForBand(2);
+        return PassengerFeedbackSystem.MoodIconForBand(3);
     }
 
     Color SatisfactionToColor(float sat)

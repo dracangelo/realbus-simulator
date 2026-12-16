@@ -416,8 +416,25 @@ public class RainController : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Whether the rain wants the windscreen wipers running, for the bus's own
+    /// wipers (<see cref="BusWipers"/>) to read. Static so a bus spawned after the
+    /// weather was set still picks it up.
+    /// </summary>
+    public static bool WipersRequested { get; private set; }
+    /// <summary>0..1 wiper speed the rain asks for.</summary>
+    public static float WiperIntensity { get; private set; }
+
+    void OnDestroy()
+    {
+        WipersRequested = false;
+        WiperIntensity = 0f;
+    }
+
     void SetWipers(bool active, float intensity)
     {
+        WipersRequested = active;
+        WiperIntensity = active ? Mathf.Clamp01(intensity) : 0f;
         if (windscreenWipers != null)
             windscreenWipers.SetActive(active);
         if (wiperAnimator != null)

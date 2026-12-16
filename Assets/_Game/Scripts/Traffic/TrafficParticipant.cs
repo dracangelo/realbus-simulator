@@ -36,7 +36,22 @@ public class TrafficParticipant : MonoBehaviour
         get { CacheOwner(); return bus != null; }
     }
     void Awake() { CacheOwner(true); }
-    void OnEnable() { CacheOwner(true); if (!active.Contains(this)) active.Add(this); }
+    /// <summary>The player's bus, when it is on the road. Drivers watch it pull out of stops.</summary>
+    public static TrafficParticipant Player
+    {
+        get
+        {
+            // The BusController can be added after its participant was enabled, so
+            // a missing player is looked up again rather than trusted.
+            if (player != null && player.isActiveAndEnabled) return player;
+            player = null;
+            for (int i = 0; i < active.Count; i++)
+                if (active[i] != null && active[i].IsPlayerVehicle) { player = active[i]; break; }
+            return player;
+        }
+    }
+    static TrafficParticipant player;
+    void OnEnable() { CacheOwner(true); if (!active.Contains(this)) active.Add(this); if (bus != null) player = this; }
     /// <summary>
     /// Cached lazily as well as in Awake so a component added in an edit-mode
     /// test (where Unity does not call Awake) and a BusController whose
@@ -56,7 +71,18 @@ public class TrafficParticipant : MonoBehaviour
         }
         ownerCached = true;
     }
-    void OnDisable() { active.Remove(this); }
+    void OnDisable() { active.Remove(this); if (player == this) player = null; }
+
+    /// <summary>Planar velocity of the player's bus (zero for traffic bodies).</summary>
+    public Vector3 PlayerVelocity
+    {
+        get
+        {
+            CacheOwner();
+            if (bus == null || bus.Rigidbody == null) return Vector3.zero;
+            Vector3 v = bus.Rigidbody.linearVelocity; v.y = 0f; return v;
+        }
+    }
     static float WidthOf(TrafficParticipant participant)
     {
         return participant != null ? Mathf.Max(1.2f, participant.width) : 2f;

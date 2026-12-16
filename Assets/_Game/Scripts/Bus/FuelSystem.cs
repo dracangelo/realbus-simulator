@@ -6,6 +6,9 @@ public class FuelSystem : MonoBehaviour
     public const float FuelWarningPercent = 20f;
     public const float CriticalWarningPercent = 5f;
 
+    [Tooltip("Extra load from auxiliaries such as the A/C compressor (1 = none).")]
+    public float auxiliaryLoadFactor = 1f;
+
     [Header("References")]
     public BusController busController;
     public PassengerManager passengerManager;
@@ -86,7 +89,7 @@ public class FuelSystem : MonoBehaviour
         float rpmEfficiencyFactor = GetRpmEfficiencyFactor();
         float roadGradientFactor = GetRoadGradientFactor();
 
-        lastConsumptionLPer100Km = baseLPer100Km * loadFactor * rpmEfficiencyFactor * roadGradientFactor;
+        lastConsumptionLPer100Km = baseLPer100Km * loadFactor * rpmEfficiencyFactor * roadGradientFactor * Mathf.Max(1f, auxiliaryLoadFactor);
         float fuelUsed = Mathf.Min(currentFuelLitres, (lastConsumptionLPer100Km / 100f) * distanceKm);
 
         TotalConsumedLitres += Mathf.Min(currentFuelLitres, fuelUsed);

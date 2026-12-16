@@ -74,6 +74,7 @@
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/StreamingPriorityTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/BusPhysicsTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/AudioSynthesisTests.cs" />
+    <Compile Include="Assets/_Game/Scripts/Tests/Editor/DashboardControlsTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/GameClockTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/WorldSystemsTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/MapboxTokenRequestTests.cs" />
@@ -84,17 +85,22 @@
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/Phase3MapTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/RouteNamingTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/CinematicIntroTests.cs" />
+    <Compile Include="Assets/_Game/Scripts/Tests/Editor/DriverShiftTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/Phase6ProgressionTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/OverpassDownloadPolicyTests.cs" />
+    <Compile Include="Assets/_Game/Scripts/Tests/Editor/PassengerPhase5Tests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/MapDownloadPolicyTests.cs" />
+    <Compile Include="Assets/_Game/Scripts/Tests/Editor/FuelMaintenanceTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/BusRouteDataTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/RoadGradeBakerTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/OfflineMapTests.cs" />
+    <Compile Include="Assets/_Game/Scripts/Tests/Editor/WeatherDayNightTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/BusLiveryTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/DispatcherTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/TrafficLaneTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/TrafficPerformanceTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/ImportedGameplayRegressionTests.cs" />
+    <Compile Include="Assets/_Game/Scripts/Tests/Editor/DriverBehaviourTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/CinematicGradeTests.cs" />
   </ItemGroup>
   <ItemGroup>

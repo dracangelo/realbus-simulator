@@ -23,10 +23,22 @@ public class VehiclePersistentState
     public bool criticalFuelWarningTriggered = false;
 
     public float brakeWearNormalized = 0.08f;
+    /// <summary>
+    /// Tyre wear by axle position: [0] front (steer), [1] middle (tag), [2] rear
+    /// (drive). A two-axle bus has no middle axle and leaves [1] unused.
+    /// </summary>
     public float[] axleTyreWearNormalized = new float[] { 0.06f, 0.08f, 0.08f };
+    /// <summary>Axles the bus actually has, 2 or 3. Every bundled bus has two.</summary>
+    public int tyreAxleCount = 2;
     public float engineHours = 12f;
     public bool doorFunctionOperational = true;
     public bool exteriorLightsOperational = true;
+    /// <summary>
+    /// Defects the driver wrote up at the pre-drive inspection ("Tyres",
+    /// "Brakes", "Doors", "Lights"). They wait for the workshop: a garage
+    /// service clears them.
+    /// </summary>
+    public string[] workshopDefects = new string[0];
 
     public void ApplyBusSpec(BusSpec spec, bool preserveEnergyPercent = true)
     {

@@ -37,8 +37,9 @@ public class WeatherSystem : MonoBehaviour
 
     [Header("Transition")]
     public float transitionSpeed = 0.5f; // legacy tuning value
-    public float transitionMinSeconds = 120f;
-    public float transitionMaxSeconds = 240f;
+    [Tooltip("A change of weather takes 3-5 real minutes, so it arrives rather than switches.")]
+    public float transitionMinSeconds = 180f;
+    public float transitionMaxSeconds = 300f;
 
     [Header("Weather Cycle")]
     [Tooltip("Keep the weather moving after the first state. Off pins it until something calls ApplyWeather/TransitionWeather.")]
@@ -543,7 +544,7 @@ public class WeatherSystem : MonoBehaviour
             TransitionProgress01 = t;
             // Fade the outgoing precipitation out before bringing the incoming state in.
             currentWeather = t < 0.5f ? oldState : newState;
-            weatherIntensity = t < 0.5f ? oldIntensity * (1f - t * 2f) : targetInt * (t * 2f - 1f);
+            weatherIntensity = BlendedIntensity(oldState, oldIntensity, newState, targetInt, t);
             blendedGrip = Mathf.Lerp(oldGrip, GripFor(newState, targetInt), t);
             rainController?.SetRain(currentWeather, weatherIntensity);
             fogController?.BlendWeather(oldState, oldIntensity, newState, targetInt, t);
@@ -567,6 +568,61 @@ public class WeatherSystem : MonoBehaviour
         ResolveSkyEnvironment()?.ApplyEnvironment(newState, targetInt);
         weatherTransitionRoutine = null;
     }
+
+    /// <summary>
+    /// The intensity to report part-way through a transition, for the state that
+    /// is current at <paramref name="t"/> (the old state before half way, the new
+    /// one after). Between two kinds of weather the old one fades out before the
+    /// new one fades in. Within one kind of precipitation (drizzle to a storm, or
+    /// snow to a blizzard) the rain or snow that is actually falling is blended
+    /// directly instead, so light rain does not stop dead before the downpour.
+    /// </summary>
+    public static float BlendedIntensity(WeatherState from, float fromIntensity,
+        WeatherState to, float toIntensity, float t)
+    {
+        t = Mathf.Clamp01(t);
+        fromIntensity = Mathf.Clamp01(fromIntensity);
+        toIntensity = Mathf.Clamp01(toIntensity);
+        int family = PrecipitationFamily(from);
+        if (family == 0 || family != PrecipitationFamily(to))
+            return t < 0.5f ? fromIntensity * (1f - t * 2f) : toIntensity * (t * 2f - 1f);
+
+        float falling = Mathf.Lerp(PrecipitationShown(from, fromIntensity), PrecipitationShown(to, toIntensity), t);
+        WeatherState current = t < 0.5f ? from : to;
+        float scale = PrecipitationScale(current);
+        return scale > 0f ? Mathf.Clamp01(falling / scale) : 0f;
+    }
+
+    /// <summary>0 = nothing falling, 1 = rain, 2 = snow.</summary>
+    static int PrecipitationFamily(WeatherState state)
+    {
+        switch (state)
+        {
+            case WeatherState.Drizzle:
+            case WeatherState.LightRain:
+            case WeatherState.HeavyRain:
+            case WeatherState.Thunderstorm: return 1;
+            case WeatherState.Snow:
+            case WeatherState.Blizzard: return 2;
+            default: return 0;
+        }
+    }
+
+    /// <summary>How much of the full particle rate a state shows per unit intensity (mirrors RainController/SnowController).</summary>
+    static float PrecipitationScale(WeatherState state)
+    {
+        switch (state)
+        {
+            case WeatherState.Drizzle: return 0.5f;
+            case WeatherState.LightRain: return 0.6f;
+            case WeatherState.Snow: return 0.7f;
+            default: return 1f;
+        }
+    }
+
+    /// <summary>Precipitation actually shown. A thunderstorm and a blizzard always run at full rate.</summary>
+    static float PrecipitationShown(WeatherState state, float intensity)
+        => state == WeatherState.Thunderstorm || state == WeatherState.Blizzard ? 1f : PrecipitationScale(state) * intensity;
 
     // ── Helpers ──────────────────────────────────────────────────────
 

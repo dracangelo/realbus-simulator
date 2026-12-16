@@ -109,6 +109,30 @@ public static class ProceduralAudio
     }
 
     /// <summary>A non-looping squeal with vibrato, used for tyres and brakes.</summary>
+    /// <summary>
+    /// A car horn: two detuned square-ish tones (a typical dual-note horn sits
+    /// around a major third apart), soft-clipped, with a quick attack and release.
+    /// </summary>
+    public static float[] CarHorn(float seconds, float lowHz, float highHz, float amplitude)
+    {
+        int length = LengthFor(seconds);
+        float[] data = new float[length];
+        float attack = 0.012f, release = 0.06f;
+        for (int i = 0; i < length; i++)
+        {
+            float t = i / (float)SampleRate;
+            float env = Mathf.Clamp01(t / attack) * Mathf.Clamp01((seconds - t) / release);
+            float a = Mathf.Sin(2f * Mathf.PI * lowHz * t);
+            float b = Mathf.Sin(2f * Mathf.PI * highHz * t);
+            // Odd harmonics give the reedy horn colour; tanh keeps it from clipping hard.
+            float tone = a + 0.33f * Mathf.Sin(6f * Mathf.PI * lowHz * t) +
+                         b + 0.33f * Mathf.Sin(6f * Mathf.PI * highHz * t);
+            data[i] = (float)System.Math.Tanh(tone * 1.4f) * env;
+        }
+        Normalize(data, amplitude);
+        return data;
+    }
+
     public static float[] Squeal(float seconds, float hz, float vibratoHz, float amplitude)
     {
         int length = LengthFor(seconds);

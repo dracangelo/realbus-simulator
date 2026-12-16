@@ -12,6 +12,41 @@ public static class RealismRules
     }
 
     /// <summary>
+    /// 1 from 23:00 to 04:00, 0 from 06:00 to 21:00, eased between. The one
+    /// definition of "the small hours" shared by the driver mix and the street
+    /// activity below.
+    /// </summary>
+    public static float NightWeight(float minutes)
+    {
+        float m = (minutes % 1440f + 1440f) % 1440f;
+        float w;
+        if (m >= 1380f || m <= 240f) w = 1f;
+        else if (m < 360f) w = 1f - (m - 240f) / 120f;
+        else if (m < 1260f) w = 0f;
+        else w = (m - 1260f) / 120f;
+        return w * w * (3f - 2f * w);
+    }
+
+    /// <summary>
+    /// How much of the city is out on foot, 0..1: everyone from 06:00 to 21:00,
+    /// <paramref name="nightFloor"/> in the small hours. <see cref="DailyDensity"/>
+    /// only adds the rush humps, so without this a 03:00 stop was as busy as 13:00.
+    /// </summary>
+    public static float StreetActivity(float minutes, float nightFloor = 0.2f)
+    {
+        float floor = Math.Max(0f, Math.Min(1f, nightFloor));
+        return 1f + (floor - 1f) * NightWeight(minutes);
+    }
+
+    /// <summary>
+    /// Passengers or pedestrians per baseline at a minute of the day: the rush
+    /// peaks of <see cref="DailyDensity"/> scaled by <see cref="StreetActivity"/>.
+    /// </summary>
+    public static float FootfallDensity(float minutes, float morning = 450f, float evening = 1050f,
+        float width = 90f, float peak = 5f, float nightFloor = 0.2f)
+        => DailyDensity(minutes, morning, evening, width, peak) * StreetActivity(minutes, nightFloor);
+
+    /// <summary>
     /// Normalised road-traffic volume for the time of day, in the range 0..1.
     /// <see cref="DailyDensity"/> only scales the two rush-hour humps, so every
     /// hour outside them used the same baseline. That meant 03:00 and 13:00 had
@@ -41,6 +76,8 @@ public static class RealismRules
     static float CircularDistance(float a, float b) { float d = Math.Abs(a - b) % 1440f; return Math.Min(d, 1440f - d); }
     public static float LoadFactor(int passengers, int capacity) => 1f + 0.18f * Clamp01((float)passengers / Math.Max(1, capacity));
     public static float TyreGrip(float wear) => 1f - 0.28f * Clamp01((wear - 0.5f) / 0.5f);
+    /// <summary>Brake torque left for a wear level: full until half worn, then down to 75% when fully worn.</summary>
+    public static float BrakeWearEffectiveness(float wear) => 1f - 0.25f * Clamp01((wear - 0.5f) / 0.5f);
     public static float Daylight(float minutes, float sunrise = 360f, float sunset = 1080f)
     {
         float phase = ((minutes % 1440f + 1440f) % 1440f - sunrise) / Math.Max(1f, sunset - sunrise);

@@ -30,6 +30,12 @@ public class ScheduleManager : MonoBehaviour
 
     void Update()
     {
+        // A paused game (photo mode sets timeScale to 0) pauses the timetable too.
+        // GameClock runs on unscaled time, so without this, time spent composing a
+        // screenshot mid-route would count against punctuality.
+        if (Time.timeScale <= 0f)
+            return;
+
         // Advance the SimClock once per frame (section 4.3). Physics and input
         // always use real time; SimClock drives timetable, scoring and day/night.
         GameClock.Tick();

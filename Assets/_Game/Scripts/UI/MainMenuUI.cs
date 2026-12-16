@@ -67,6 +67,9 @@ public class MainMenuUI : MonoBehaviour
     TextMeshProUGUI[] maintenanceRowLabels;
     TextMeshProUGUI[] maintenanceRowValues;
     Image[] maintenanceRowFills;
+    Button serviceButton;
+    TextMeshProUGUI serviceButtonText;
+    TextMeshProUGUI serviceNoteText;
 
     [Header("Career Panel")]
     public Image careerPanel;
@@ -127,6 +130,7 @@ public class MainMenuUI : MonoBehaviour
         EnsureDailyChallengeNav();
         CacheGarageStatLabels();
         EnsureMaintenanceDetailUI();
+        EnsureServiceButtonUI();
         EnsureCareerDetailUI();
 
         CacheStaticStatsLayout();
@@ -1202,6 +1206,91 @@ public class MainMenuUI : MonoBehaviour
         CreateDetailRows(maintenanceDetailRoot, labels, 24f, 0.42f, 0.88f, out maintenanceRowLabels, out maintenanceRowValues, out maintenanceRowFills);
     }
 
+    /// <summary>
+    /// "SERVICE BUS" along the bottom of the garage panel: wear stays on the
+    /// bus between missions until the player pays for a service here.
+    /// </summary>
+    void EnsureServiceButtonUI()
+    {
+        if (garagePanel == null || serviceButton != null)
+            return;
+
+        var buttonObject = new GameObject("Btn_ServiceBus", typeof(RectTransform), typeof(Image), typeof(Button));
+        buttonObject.transform.SetParent(garagePanel.transform, false);
+        var rect = buttonObject.GetComponent<RectTransform>();
+        // Pinned under the stat cards (which end 372 px from the top) rather
+        // than to the bottom edge, whose height changes with the screen layout.
+        rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(1f, 1f);
+        rect.anchoredPosition = new Vector2(-32f, -390f);
+        rect.sizeDelta = new Vector2(300f, 46f);
+
+        var image = buttonObject.GetComponent<Image>();
+        image.color = Color.white;
+        serviceButton = buttonObject.GetComponent<Button>();
+        var colors = serviceButton.colors;
+        colors.normalColor = UITheme.Accent;
+        colors.highlightedColor = UITheme.AccentDim;
+        colors.pressedColor = UITheme.WithAlpha(UITheme.Accent, 0.7f);
+        colors.disabledColor = UITheme.SurfaceHigh;
+        serviceButton.colors = colors;
+        serviceButton.onClick.AddListener(OnServiceBus);
+
+        serviceButtonText = CreateText("Text_Label", buttonObject.transform, "SERVICE BUS", Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, 0f, TextAlignmentOptions.Center);
+        var labelRect = serviceButtonText.rectTransform;
+        labelRect.offsetMin = labelRect.offsetMax = Vector2.zero;
+        serviceButtonText.font = UITheme.GetFont(UITheme.FontWeight.Bold);
+        serviceButtonText.fontSize = 18f;
+        serviceButtonText.characterSpacing = 3f;
+
+        serviceNoteText = CreateText("Text_ServiceNote", garagePanel.transform, "", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), Vector2.zero, 0f, TextAlignmentOptions.Left);
+        var noteRect = serviceNoteText.rectTransform;
+        noteRect.offsetMin = new Vector2(32f, -436f);
+        noteRect.offsetMax = new Vector2(-352f, -390f);
+        serviceNoteText.fontSize = 16f;
+        serviceNoteText.textWrappingMode = TextWrappingModes.Normal;
+    }
+
+    void OnServiceBus()
+    {
+        var gameState = GameState.Instance;
+        if (!MaintenanceSystem.ServiceInGarage(gameState))
+        {
+            RefreshGarageMetrics();
+            return;
+        }
+        SaveManager.EnsureExists().SaveNow("garage_service", pushCloud: false);
+        RefreshGarageAndFleetPresentation();
+    }
+
+    void RefreshServiceButton(GameState gameState)
+    {
+        if (serviceButton == null || gameState == null)
+            return;
+
+        float fee = MaintenanceSystem.GarageServiceLabourKES;
+        bool worn = MaintenanceSystem.NeedsService(gameState.vehicleState);
+        bool affordable = gameState.economy != null && gameState.economy.balanceKES >= fee;
+        serviceButton.interactable = worn && affordable;
+        if (serviceButtonText)
+        {
+            serviceButtonText.text = worn ? $"SERVICE BUS (KES {fee:N0})" : "SERVICED";
+            serviceButtonText.color = serviceButton.interactable ? UITheme.Background : UITheme.TextMuted;
+        }
+        if (serviceNoteText)
+        {
+            var defects = gameState.vehicleState != null ? gameState.vehicleState.workshopDefects : null;
+            string reported = defects != null && defects.Length > 0
+                ? $"Written up at inspection: {string.Join(", ", defects).ToLowerInvariant()}. "
+                : string.Empty;
+            serviceNoteText.text = reported + (!worn
+                ? "New pads and tyres, engine freshly serviced."
+                : !affordable
+                    ? $"Not enough money for the KES {fee:N0} labour fee."
+                    : "Wear stays on the bus until it is serviced. Worn brakes stop weaker; worn tyres grip less.");
+            serviceNoteText.color = worn && !affordable ? UITheme.Error : UITheme.TextSecondary;
+        }
+    }
+
     void EnsureCareerDetailUI()
     {
         if (careerPanel == null || careerDetailRoot != null)
@@ -1266,9 +1355,14 @@ public class MainMenuUI : MonoBehaviour
         if (vehicle.axleTyreWearNormalized != null && vehicle.axleTyreWearNormalized.Length > 0)
         {
             float tyreWearTotal = 0f;
+            int axlesCounted = 0;
             for (int i = 0; i < vehicle.axleTyreWearNormalized.Length; i++)
+            {
+                if (!MaintenanceSystem.SlotInUse(i, vehicle.tyreAxleCount)) continue;
                 tyreWearTotal += vehicle.axleTyreWearNormalized[i];
-            tyreAverageCondition = 1f - (tyreWearTotal / vehicle.axleTyreWearNormalized.Length);
+                axlesCounted++;
+            }
+            tyreAverageCondition = 1f - (tyreWearTotal / Mathf.Max(1, axlesCounted));
         }
 
         float engineCondition = Mathf.Clamp01(1f - (vehicle.engineHours / 250f));
@@ -1287,15 +1381,26 @@ public class MainMenuUI : MonoBehaviour
 
         ApplyStatValue(speedValueText, $"{engineCondition * 100f:F0}%", GetConditionColor(engineCondition));
         ApplyFill(speedFill, GetConditionColor(engineCondition), engineCondition);
+        RefreshServiceButton(gameState);
 
         if (maintenanceRowLabels == null || maintenanceRowValues == null || maintenanceRowFills == null)
             return;
 
-        SetMaintenanceRow(0, "Brakes", $"{brakeCondition * 100f:F0}%", brakeCondition);
-        SetMaintenanceRow(1, "Steer axle tyres", $"{GetAxleCondition(vehicle, 0):F0}%", GetAxleCondition(vehicle, 0) / 100f);
-        SetMaintenanceRow(2, "Middle axle tyres", $"{GetAxleCondition(vehicle, 1):F0}%", GetAxleCondition(vehicle, 1) / 100f);
-        SetMaintenanceRow(3, "Rear axle tyres", $"{GetAxleCondition(vehicle, 2):F0}%", GetAxleCondition(vehicle, 2) / 100f);
-        SetMaintenanceRow(4, "Engine service", $"{engineCondition * 100f:F0}%  •  {vehicle.engineHours:F1}h", engineCondition);
+        // One row per axle the bus has: a two-axle bus has no middle tyres to show.
+        bool threeAxles = vehicle.tyreAxleCount >= 3;
+        int row = 0;
+        SetMaintenanceRow(row++, "Brakes", $"{brakeCondition * 100f:F0}%", brakeCondition);
+        SetMaintenanceRow(row++, threeAxles ? "Steer axle tyres" : "Front axle tyres", $"{GetAxleCondition(vehicle, 0):F0}%", GetAxleCondition(vehicle, 0) / 100f);
+        if (threeAxles)
+            SetMaintenanceRow(row++, "Middle axle tyres", $"{GetAxleCondition(vehicle, 1):F0}%", GetAxleCondition(vehicle, 1) / 100f);
+        SetMaintenanceRow(row++, "Rear axle tyres", $"{GetAxleCondition(vehicle, 2):F0}%", GetAxleCondition(vehicle, 2) / 100f);
+        SetMaintenanceRow(row++, "Engine service", $"{engineCondition * 100f:F0}%  •  {vehicle.engineHours:F1}h", engineCondition);
+        for (int i = 0; i < maintenanceRowLabels.Length; i++)
+        {
+            if (maintenanceRowLabels[i] == null) continue;
+            GameObject rowObject = maintenanceRowLabels[i].transform.parent.gameObject;
+            if (rowObject.activeSelf != i < row) rowObject.SetActive(i < row);
+        }
     }
 
     void RefreshCareerProgress()

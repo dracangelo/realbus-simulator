@@ -2,6 +2,9 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>Lightweight route preview for a briefing: geometry and ordered stop markers.</summary>
+// Graphic does not add a CanvasRenderer itself; without one nothing is drawn
+// when the component is added from code.
+[RequireComponent(typeof(CanvasRenderer))]
 public class RouteMapGraphic : MaskableGraphic
 {
     public BusRoute route;

@@ -10,6 +10,18 @@ public class VehiclePolishEffects : MonoBehaviour
     Material[] brakeLampMaterials;
     Material[] reverseLampMaterials;
 
+    [Header("Headlamps")]
+    [Tooltip("Spot intensity of the dipped beam at full darkness.")]
+    public float headlampIntensity = 2.2f;
+    public float headlampRange = 60f;
+    public Color headlampColor = new Color(1f, 0.95f, 0.86f);
+    Light headlampBeam;
+    Material headlampLensMaterial;
+    // The model's own headlamp materials, lit in place of generated lenses.
+    readonly System.Collections.Generic.List<Material> modelLampMaterials = new System.Collections.Generic.List<Material>();
+    float headlampLevel;
+    bool headlampsBuilt;
+
     void Awake()
     {
         if (bus == null) bus = GetComponent<BusController>();
@@ -17,6 +29,8 @@ public class VehiclePolishEffects : MonoBehaviour
         if (roadDust == null) roadDust = CreateEffect("Road Dust", new Vector3(0f, 0.35f, -3.2f), new Color(0.55f, 0.46f, 0.34f, 0.35f));
         if (rainSpray == null) rainSpray = CreateEffect("Rain Spray", new Vector3(0f, 0.25f, -3.2f), new Color(0.65f, 0.78f, 0.86f, 0.32f));
         BuildRearLamps();
+        // The player's bus gets wipers; they build themselves the first time it rains.
+        if (bus != null && GetComponent<BusWipers>() == null) gameObject.AddComponent<BusWipers>().bus = bus;
     }
 
     void Update()
@@ -34,6 +48,143 @@ public class VehiclePolishEffects : MonoBehaviour
         bool reversing = bus.transmissionData != null && bus.transmissionData.currentGear < 0;
         float tail = TimeOfDaySystem.Instance != null ? TimeOfDaySystem.Instance.ArtificialLightFactor : 0f;
         SetRearLampState(braking, reversing, tail);
+        UpdateHeadlamps(tail);
+    }
+
+    /// <summary>
+    /// How bright the headlamps are, 0..1: on from dusk to dawn, and on in the
+    /// day when the weather closes in (fog, a downpour, a storm, snow), as a bus
+    /// driver is required to.
+    /// </summary>
+    public static float HeadlampLevel(float artificialLightFactor, WeatherState weather)
+        => Mathf.Max(Mathf.Clamp01(artificialLightFactor), IsPoorVisibility(weather) ? 1f : 0f);
+
+    /// <summary>
+    /// How much of the beam is worth drawing. In daylight bad weather the lamps
+    /// are lit so the bus is seen, but a beam on a lit road is barely visible,
+    /// so it runs at a fraction instead of paying for a full light.
+    /// </summary>
+    public static float HeadlampBeamLevel(float artificialLightFactor, WeatherState weather)
+        => Mathf.Max(Mathf.Clamp01(artificialLightFactor), IsPoorVisibility(weather) ? 0.35f : 0f);
+
+    public static bool IsPoorVisibility(WeatherState weather)
+        => weather == WeatherState.Fog || weather == WeatherState.HeavyRain ||
+           weather == WeatherState.Thunderstorm || weather == WeatherState.Snow ||
+           weather == WeatherState.Blizzard;
+
+    void UpdateHeadlamps(float artificialLightFactor)
+    {
+        WeatherState weather = WeatherSystem.Instance != null ? WeatherSystem.Instance.currentWeather : WeatherState.Clear;
+        float target = HeadlampLevel(artificialLightFactor, weather);
+        if (!headlampsBuilt)
+        {
+            if (target <= 0.005f) return;
+            BuildHeadlamps();
+        }
+        // Lamps come up over a fraction of a second rather than snapping on.
+        headlampLevel = Mathf.MoveTowards(headlampLevel, target, Time.deltaTime * 4f);
+        float beam = Mathf.Min(headlampLevel, HeadlampBeamLevel(artificialLightFactor, weather));
+
+        if (headlampBeam != null)
+        {
+            bool on = beam > 0.005f;
+            if (headlampBeam.enabled != on) headlampBeam.enabled = on;
+            float intensity = headlampIntensity * beam;
+            if (Mathf.Abs(headlampBeam.intensity - intensity) > 0.01f) headlampBeam.intensity = intensity;
+        }
+        Color glow = headlampColor * headlampLevel * 2.5f;
+        if (headlampLensMaterial != null && headlampLensMaterial.HasProperty("_EmissionColor"))
+            headlampLensMaterial.SetColor("_EmissionColor", glow);
+        for (int i = 0; i < modelLampMaterials.Count; i++)
+            if (modelLampMaterials[i] != null) modelLampMaterials[i].SetColor("_EmissionColor", glow);
+    }
+
+    /// <summary>
+    /// Gives the model's headlamp material slots their own emissive instances.
+    /// Only the matched slots are instanced, so the rest of the bus keeps sharing.
+    /// </summary>
+    void LightModelHeadlamps(Bounds body)
+    {
+        var slots = VehicleBodyFrame.FindHeadlampSlots(transform, body);
+        var byRenderer = new System.Collections.Generic.Dictionary<Renderer, Material[]>();
+        foreach (var (renderer, slot) in slots)
+        {
+            if (!byRenderer.TryGetValue(renderer, out Material[] materials))
+            {
+                materials = renderer.sharedMaterials;
+                byRenderer[renderer] = materials;
+            }
+            Material source = materials[slot];
+            if (source == null || !source.HasProperty("_EmissionColor")) continue;
+            var lit = new Material(source) { name = source.name + " (Headlamp)" };
+            lit.EnableKeyword("_EMISSION");
+            lit.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+            lit.SetColor("_EmissionColor", Color.black);
+            materials[slot] = lit;
+            modelLampMaterials.Add(lit);
+        }
+        foreach (var pair in byRenderer) pair.Key.sharedMaterials = pair.Value;
+    }
+
+    /// <summary>
+    /// Two lamp lenses at the front corners and one dipped beam between them. One
+    /// light rather than two halves the per-pixel cost on a phone; at the front of
+    /// a 2.5 m bus the two beams overlap into one anyway.
+    /// </summary>
+    void BuildHeadlamps()
+    {
+        headlampsBuilt = true;
+        Bounds body = VehicleBodyFrame.LocalVisualBounds(transform);
+        float front = VehicleBodyFrame.FrontFaceZ(transform, body);
+        float width = Mathf.Max(2f, body.size.x);
+        float lampY = body.min.y + Mathf.Clamp(body.size.y * 0.3f, 0.75f, 1.1f);
+
+        // Light the model's own lamps when it has them; generated lenses would float
+        // in front of them. Only a model with no recognisable headlamps gets lenses.
+        LightModelHeadlamps(body);
+        Shader shader = modelLampMaterials.Count > 0 ? null : Shader.Find("Standard");
+        if (shader != null)
+        {
+            headlampLensMaterial = new Material(shader) { color = new Color(0.92f, 0.92f, 0.9f) };
+            if (headlampLensMaterial.HasProperty("_EmissionColor"))
+            {
+                headlampLensMaterial.EnableKeyword("_EMISSION");
+                headlampLensMaterial.SetColor("_EmissionColor", Color.black);
+            }
+        }
+
+        for (int side = 0; side < 2 && modelLampMaterials.Count == 0; side++)
+        {
+            float x = body.center.x + (side == 0 ? -1f : 1f) * width * 0.38f;
+            GameObject lens = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            lens.name = "Headlamp_" + side;
+            var collider = lens.GetComponent<Collider>();
+            if (collider != null) Destroy(collider);
+            lens.transform.SetParent(transform, false);
+            lens.transform.localPosition = new Vector3(x, lampY, front + 0.01f);
+            lens.transform.localScale = new Vector3(0.3f, 0.14f, 0.04f);
+            var renderer = lens.GetComponent<Renderer>();
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            if (headlampLensMaterial != null) renderer.sharedMaterial = headlampLensMaterial;
+        }
+
+        var beamObject = new GameObject("Headlamp_Beam");
+        beamObject.transform.SetParent(transform, false);
+        beamObject.transform.localPosition = new Vector3(body.center.x, lampY, front + 0.2f);
+        // Dipped: aimed a few degrees down so it lights the road, not the drivers ahead.
+        beamObject.transform.localRotation = Quaternion.Euler(7f, 0f, 0f);
+        headlampBeam = beamObject.AddComponent<Light>();
+        headlampBeam.type = LightType.Spot;
+        headlampBeam.color = headlampColor;
+        headlampBeam.range = headlampRange;
+        headlampBeam.spotAngle = 80f;
+        headlampBeam.innerSpotAngle = 38f;
+        headlampBeam.shadows = LightShadows.None;
+        // The player's own beam is the one light a night drive cannot lose to the
+        // quality tier's pixel-light budget.
+        headlampBeam.renderMode = LightRenderMode.ForcePixel;
+        headlampBeam.intensity = 0f;
+        headlampBeam.enabled = false;
     }
 
     void BuildRearLamps()
@@ -120,6 +271,8 @@ public class VehiclePolishEffects : MonoBehaviour
     {
         DestroyLampMaterials(brakeLampMaterials);
         DestroyLampMaterials(reverseLampMaterials);
+        if (headlampLensMaterial != null) Destroy(headlampLensMaterial);
+        foreach (Material lit in modelLampMaterials) if (lit != null) Destroy(lit);
     }
 
     static void DestroyLampMaterials(Material[] materials)

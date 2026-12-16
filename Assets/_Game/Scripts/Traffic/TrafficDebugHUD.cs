@@ -1,11 +1,14 @@
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 public class TrafficDebugHUD : MonoBehaviour
 {
     public VehiclePool vehiclePool;
     public bool visible = true;
-    public KeyCode toggleKey = KeyCode.F8;
-    public Rect panelRect = new Rect(12f, 12f, 360f, 140f);
+    // Input System key: the project runs with the legacy Input Manager disabled,
+    // where UnityEngine.Input throws every frame.
+    public Key toggleInputKey = Key.F8;
+    public Rect panelRect = new Rect(12f, 12f, 360f, 170f);
     public bool showLegend = true;
     public Rect legendRect = new Rect(12f, 158f, 360f, 86f);
 
@@ -13,7 +16,7 @@ public class TrafficDebugHUD : MonoBehaviour
 
     void Update()
     {
-        if (Input.GetKeyDown(toggleKey))
+        if (Keyboard.current != null && Keyboard.current[toggleInputKey].wasPressedThisFrame)
             visible = !visible;
 
         float fps = Time.unscaledDeltaTime > 0f ? (1f / Time.unscaledDeltaTime) : smoothedFps;
@@ -43,6 +46,8 @@ public class TrafficDebugHUD : MonoBehaviour
             GUILayout.Label($"Spline: {spline}");
             GUILayout.Label($"Dormant: {dormant}");
             GUILayout.Label($"Density Active: {densityEnabled} / {vehiclePool.GetPoolCount()}");
+            vehiclePool.GetDriverCounts(out int cautious, out int relaxed, out int assertive, out int aggressive);
+            GUILayout.Label($"Drivers C/R/A/Ag: {cautious}/{relaxed}/{assertive}/{aggressive}");
         }
         else
         {
