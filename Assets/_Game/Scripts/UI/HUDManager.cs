@@ -34,7 +34,10 @@ public class HUDManager : MonoBehaviour
     TextMeshProUGUI passengerText, fuelText, temperatureText, gradeText;
     TextMeshProUGUI destinationText, routeBadgeText, routeNameText, clockText, weatherText;
     Image speedNeedle, fuelNeedle, temperatureNeedle, progressFill, schedulePill, fuelBarFill;
-    Image parkLamp, retarderLamp, doorLamp, alertLamp;
+    Image parkLamp, retarderLamp, doorLamp, alertLamp, roadLamp;
+    TextMeshProUGUI roadLampLabel;
+    RoadLamp shownRoadLamp = (RoadLamp)(-1);
+    RoadSurfaceFrictionController friction;
     GameObject minimapPanel;
     RuntimeMinimapGraphic minimap;
     const string MinimapVisiblePrefsKey = "hud.minimap.visible";
@@ -217,6 +220,44 @@ public class HUDManager : MonoBehaviour
         if (retarderLamp != null) retarderLamp.color = bus.RetarderActive ? UITheme.Accent : UITheme.SurfaceBright;
         if (doorLamp != null) doorLamp.color = passengers != null && passengers.doorsOpen ? UITheme.Secondary : UITheme.SurfaceBright;
         if (alertLamp != null) alertLamp.color = temperature != null && temperature.WarningActive ? UITheme.Error : UITheme.SurfaceBright;
+        UpdateRoadLamp();
+    }
+
+    /// <summary>What the road-condition lamp shows.</summary>
+    public enum RoadLamp { Off, Wet, Ice, Skid }
+
+    /// <summary>
+    /// The road lamp: SKID while a tyre is sliding past its grip at speed, ICE on
+    /// ice or packed snow, WET on a properly wet road (the greasy first rain and
+    /// puddles show up through the tyres sliding sooner), otherwise off.
+    /// </summary>
+    public static RoadLamp RoadLampFor(RoadConditions.RoadWeather road, float slipLevel, float speedKmh)
+    {
+        if (slipLevel > 1.05f && Mathf.Abs(speedKmh) > 3f) return RoadLamp.Skid;
+        if (road.ice > 0.3f || road.snowCover > 0.3f) return RoadLamp.Ice;
+        if (road.wetness > 0.35f) return RoadLamp.Wet;
+        return RoadLamp.Off;
+    }
+
+    static readonly Color IceLampColor = new Color(0.55f, 0.8f, 1f);
+
+    void UpdateRoadLamp()
+    {
+        if (roadLamp == null) return;
+        if (friction == null || friction.gameObject != bus.gameObject) bus.TryGetComponent(out friction);
+        RoadLamp state = friction != null
+            ? RoadLampFor(friction.roadWeather, friction.SlipLevel, bus.currentSpeedKmh)
+            : RoadLampFor(RoadConditions.Current, 0f, bus.currentSpeedKmh);
+        // A sliding tyre flashes the lamp, like a stability-control light.
+        bool flashOn = Mathf.Repeat(Time.unscaledTime, 0.4f) < 0.2f;
+        roadLamp.color = state == RoadLamp.Skid ? (flashOn ? UITheme.Error : UITheme.SurfaceBright)
+            : state == RoadLamp.Ice ? IceLampColor
+            : state == RoadLamp.Wet ? UITheme.BusAmber
+            : UITheme.SurfaceBright;
+        if (state == shownRoadLamp || roadLampLabel == null) return;
+        shownRoadLamp = state;
+        roadLampLabel.text = state == RoadLamp.Skid ? "SKID" : state == RoadLamp.Ice ? "ICE" : "WET";
+        roadLampLabel.color = state == RoadLamp.Off ? UITheme.TextMuted : UITheme.Background;
     }
 
     void UpdateAmbientReadout()
@@ -238,7 +279,10 @@ public class HUDManager : MonoBehaviour
             // should not print "4 km/h" next to the temperature.
             WindSystem wind = WindSystem.Instance;
             string windReadout = wind != null && wind.SpeedKmh >= 8f ? $"  ·  {wind.SpeedKmh:0} km/h" : string.Empty;
-            weatherText.text = weather != null ? $"{WeatherLabel(weather.currentWeather)}  {weather.temperature:0}°{windReadout}" : "";
+            FogController fog = FogController.Instance;
+            string visibilityReadout = fog != null && fog.WeatherFogActive ? VisibilityReadout(fog.CurrentVisibility) : string.Empty;
+            weatherText.text = weather != null
+                ? $"{WeatherLabel(weather.currentWeather)}  {weather.temperature:0}°{windReadout}{visibilityReadout}" : "";
         }
     }
 
@@ -337,6 +381,18 @@ public class HUDManager : MonoBehaviour
             ? $"{what} critical: {percent:0}% left. The bus will stop when it runs out."
             : $"{what} low: {percent:0}% left. {(electric ? "Recharge" : "Refuel")} at a station or the depot.";
         SubtitleManager.EnsureExists().Show("Dashboard", message, 4f);
+    }
+
+    /// <summary>
+    /// "  ·  VIS 80 m" when fog or rain cuts how far the driver can see, rounded
+    /// the way a forecast would; nothing when the view is open.
+    /// </summary>
+    public static string VisibilityReadout(float visibilityMetres)
+    {
+        if (visibilityMetres >= 1000f || visibilityMetres <= 0f) return string.Empty;
+        float step = visibilityMetres < 100f ? 10f : 50f;
+        int rounded = Mathf.Max(10, Mathf.RoundToInt(visibilityMetres / step) * (int)step);
+        return $"  ·  VIS {rounded} m";
     }
 
     public static string WeatherLabel(WeatherState state)
@@ -562,11 +618,15 @@ public class HUDManager : MonoBehaviour
 
     void BuildIndicatorStrip()
     {
-        RectTransform strip = Panel("IndicatorStrip", safeRoot.transform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(260f, 40f), new Vector2(-16f, -228f));
+        RectTransform strip = Panel("IndicatorStrip", safeRoot.transform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(322f, 40f), new Vector2(-16f, -228f));
         parkLamp = Lamp("ParkLamp", strip, new Vector2(38f, 0f), "P");
         retarderLamp = Lamp("RetarderLamp", strip, new Vector2(100f, 0f), "R");
         doorLamp = Lamp("DoorLamp", strip, new Vector2(162f, 0f), "D");
         alertLamp = Lamp("AlertLamp", strip, new Vector2(224f, 0f), "!");
+        roadLamp = Lamp("RoadLamp", strip, new Vector2(286f, 0f), "WET");
+        roadLampLabel = roadLamp.GetComponentInChildren<TextMeshProUGUI>();
+        if (roadLampLabel != null) { roadLampLabel.fontSize = 9; roadLampLabel.fontStyle = FontStyles.Bold; }
+        shownRoadLamp = (RoadLamp)(-1);
     }
 
     Image Lamp(string name, RectTransform parent, Vector2 position, string label)

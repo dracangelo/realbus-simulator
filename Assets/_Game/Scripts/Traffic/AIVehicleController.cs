@@ -1253,7 +1253,11 @@ public class AIVehicleController : MonoBehaviour
     float EffectiveMaxAccel => maxAccel * Mathf.Clamp(driver.accelScale, 0.5f, 1.6f);
 
     /// <summary>Bumper gap this driver keeps: long for a cautious driver, a tailgate for an aggressive one.</summary>
-    float FollowingClearance() => Mathf.Max(1.6f, (vehicleLength * 0.5f + 3f) * Mathf.Clamp(driver.gapScale, 0.4f, 2f));
+    float FollowingClearance() => Mathf.Max(1.6f, (vehicleLength * 0.5f + 3f) * Mathf.Clamp(driver.gapScale, 0.4f, 2f))
+                                  * TrafficWeather.GapFactor(RoadConditions.Current);
+
+    /// <summary>Deceleration the driver plans stops on: gentler on a slippery road, so braking starts sooner.</summary>
+    float PlanningDecel() => maxBrake * 0.65f * TrafficWeather.BrakeFactor(RoadConditions.Current);
 
     void ResetDriverState()
     {
@@ -1419,7 +1423,11 @@ public class AIVehicleController : MonoBehaviour
         if (vehicleType == VehicleType.Truck || vehicleType == VehicleType.Bus)
             gradeFactor = 1f + Mathf.Clamp(grade, -0.25f, 0.02f); // heavy vehicles lose more uphill
 
-        return speedLimit * typeFactor * DriverBehaviour.ClampSpeedFactor(desiredSpeedFactor) * gradeFactor;
+        // Drivers ease off on a wet or icy road. Emergency vehicles less so.
+        float weather = TrafficWeather.SpeedFactor(RoadConditions.Current);
+        if (vehicleType == VehicleType.Emergency) weather = Mathf.Lerp(weather, 1f, 0.5f);
+
+        return speedLimit * typeFactor * DriverBehaviour.ClampSpeedFactor(desiredSpeedFactor) * gradeFactor * weather;
     }
 
     float ApplyTrafficAndFollowingRules(float desiredSpeedKmh)
@@ -1462,7 +1470,7 @@ public class AIVehicleController : MonoBehaviour
         if (MustStopForSignalAhead(distToSignal, vehicleLength * 0.5f + 3f))
         {
             holdingForSignal = true;
-            result = Mathf.Min(result, RealismRules.StoppingSpeedKmh(distToSignal, vehicleLength * 0.5f + 3f, maxBrake * 0.65f));
+            result = Mathf.Min(result, RealismRules.StoppingSpeedKmh(distToSignal, vehicleLength * 0.5f + 3f, PlanningDecel()));
         }
 
         result = ApplyBusMergeResponse(result);
@@ -1504,7 +1512,7 @@ public class AIVehicleController : MonoBehaviour
         Transform ignore = isOvertaking && passTarget != null && clearOfTarget
             ? passTarget.transform : null;
         return TrafficParticipant.LimitSpeed(transform, Mathf.Max(0f, result),
-            FollowingClearance(), maxBrake * 0.65f, ignore);
+            FollowingClearance(), PlanningDecel(), ignore);
     }
 
     /// <summary>
@@ -1529,7 +1537,7 @@ public class AIVehicleController : MonoBehaviour
 
         float radius = vehicleLength * .5f + 3.5f;
         if (TrafficParticipant.IsSpawnAreaClear(exitPoint, radius, transform)) return desiredKmh;
-        return Mathf.Min(desiredKmh, RealismRules.StoppingSpeedKmh(distance, clearance, maxBrake * 0.65f));
+        return Mathf.Min(desiredKmh, RealismRules.StoppingSpeedKmh(distance, clearance, PlanningDecel()));
     }
 
     /// <summary>A point just inside the link this car is about to enter.</summary>

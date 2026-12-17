@@ -50,6 +50,12 @@ public class WeatherSystem : MonoBehaviour
     [Tooltip("Delay before the first change after an offline/simulated start.")]
     public float simulatedFirstChangeSeconds = 180f;
 
+    [Header("Within a State")]
+    [Tooltip("While a state holds, showers come and go and fog thickens and thins: its intensity drifts this far either way.")]
+    [Range(0f, 0.5f)] public float intensityDrift = 0.25f;
+    [Tooltip("Seconds for the intensity to swing up and back.")]
+    public float intensityDriftPeriodSeconds = 150f;
+
     [Header("Controllers — assign in Inspector")]
     public RainController rainController;
     public FogController fogController;
@@ -66,6 +72,10 @@ public class WeatherSystem : MonoBehaviour
     private bool weatherLoaded = false;
     private Coroutine weatherTransitionRoutine;
     float blendedGrip = 1f;
+    // The intensity the state was set to; the drift moves around it.
+    float baseIntensity;
+    bool weatherApplied;
+    float nextDriftApply;
 
     /// <summary>
     /// Active weather state. Assigning it refreshes the road-grip multiplier so
@@ -346,6 +356,8 @@ public class WeatherSystem : MonoBehaviour
         TargetWeather = state;
         TransitionProgress01 = 1f;
         weatherIntensity = intensity;
+        baseIntensity = intensity;
+        weatherApplied = true;
         temperature = temp;
 
         Debug.Log($"WeatherSystem: {state} | Intensity: {intensity:F2} | Temp: {temp:F1}°C");
@@ -402,7 +414,64 @@ public class WeatherSystem : MonoBehaviour
         WeatherState suggestion = activeCity != null
             ? SimulateWeatherForCity(activeCity)
             : WeatherState.PartlyCloudy;
+        if (activeCity != null && TimeOfDaySystem.Instance != null)
+            suggestion = TimeOfDaySuggestion(suggestion, currentWeather, TimeOfDaySystem.Instance.currentTimeMinutes / 60f,
+                IsHumidClimate(activeCity.climateZone), activeCity.IsRainySeason(), Random.value);
         return ChooseNextWeather(currentWeather, suggestion, Random.value);
+    }
+
+    /// <summary>Climates damp enough for morning fog.</summary>
+    public static bool IsHumidClimate(ClimateZone zone)
+        => zone != ClimateZone.Desert && zone != ClimateZone.Arid;
+
+    /// <summary>
+    /// Weather keeps hours. Fog forms in still, damp air toward dawn and has burnt
+    /// off by mid-morning; in the rainy season the afternoon heat builds rain into
+    /// thunderstorms. Bends the climate's suggestion toward that; the neighbour
+    /// rules in <see cref="ChooseNextWeather"/> still decide how fast it gets there.
+    /// </summary>
+    public static WeatherState TimeOfDaySuggestion(WeatherState suggestion, WeatherState current, float hour,
+        bool humidClimate, bool rainySeason, float roll)
+    {
+        float h = Mathf.Repeat(hour, 24f);
+        bool calm = current == WeatherState.Clear || current == WeatherState.PartlyCloudy || current == WeatherState.Overcast;
+        if (humidClimate && calm && h >= 4f && h < 9f && roll < 0.35f) return WeatherState.Fog;
+        if (current == WeatherState.Fog && h >= 10f) return roll < 0.5f ? WeatherState.PartlyCloudy : WeatherState.Overcast;
+        if (rainySeason && h >= 13f && h < 19f && roll < 0.4f &&
+            (suggestion == WeatherState.HeavyRain || suggestion == WeatherState.LightRain))
+            return WeatherState.Thunderstorm;
+        return suggestion;
+    }
+
+    void Update()
+    {
+        // Between changes of state the weather is not frozen: the rain eases and
+        // returns, a storm gathers and slackens, fog thickens and thins.
+        if (!weatherApplied || forceWeather || weatherTransitionRoutine != null) return;
+        if (Time.time < nextDriftApply) return;
+        nextDriftApply = Time.time + 2f;
+        float noise = Mathf.PerlinNoise(Time.time / Mathf.Max(10f, intensityDriftPeriodSeconds), 0.71f) * 2f - 1f;
+        float drifted = DriftedIntensity(currentWeather, baseIntensity, noise, intensityDrift);
+        if (Mathf.Abs(drifted - weatherIntensity) < 0.02f) return;
+        weatherIntensity = drifted;
+        blendedGrip = GripFor(currentWeather, drifted);
+        rainController?.SetRain(currentWeather, drifted);
+        fogController?.SetFog(currentWeather, drifted);
+        snowController?.SetSnow(currentWeather, drifted);
+        skyController?.SetSky(currentWeather, drifted, temperature);
+        ResolveSkyEnvironment()?.ApplyEnvironment(currentWeather, drifted);
+    }
+
+    /// <summary>
+    /// Intensity of a holding state for a noise in -1..1: rain, snow, fog and
+    /// cloud move around their set level; clear sky has nothing to move. Never
+    /// drops so low the state stops reading as itself.
+    /// </summary>
+    public static float DriftedIntensity(WeatherState state, float baseIntensity, float noise, float amount)
+    {
+        if (state == WeatherState.Clear) return baseIntensity;
+        float drifted = baseIntensity + Mathf.Clamp(noise, -1f, 1f) * Mathf.Max(0f, amount);
+        return Mathf.Clamp(drifted, 0.15f, 1f);
     }
 
     /// <summary>
@@ -555,6 +624,7 @@ public class WeatherSystem : MonoBehaviour
         }
         currentWeather = newState;
         weatherIntensity = targetInt;
+        baseIntensity = targetInt;
         blendedGrip = GripFor(newState, targetInt);
         TransitionProgress01 = 1f;
 

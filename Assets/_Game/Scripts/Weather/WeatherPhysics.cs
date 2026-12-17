@@ -55,9 +55,11 @@ public class WeatherPhysics : MonoBehaviour
 
     void Update()
     {
-        if (busController != null && busController.GetComponent<RoadSurfaceFrictionController>() != null)
+        if (busController != null && busController.TryGetComponent(out RoadSurfaceFrictionController friction))
         {
-            currentGripMultiplier = WeatherSystem.Instance != null ? WeatherSystem.Instance.GetRoadGripMultiplier() : 1f;
+            // The tyre model owns grip; report what the tyres actually have, puddles,
+            // first-rain grease and ice included.
+            currentGripMultiplier = friction.LowestGrip;
             return;
         }
         if (!_initialized) return;

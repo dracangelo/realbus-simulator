@@ -1,5 +1,20 @@
 using UnityEngine;
 
+/// <summary>
+/// The weather's fog.
+///
+///  • Distance fog: Unity's linear fog, closing in with each weather so the
+///    player sees less far ahead in rain and far less in fog
+///    (<see cref="CurrentVisibility"/>, shown on the HUD when it matters).
+///  • Dynamic fog: the visibility breathes over a minute or two and changes as
+///    the bus drives into and out of fog banks a few hundred metres across, most
+///    of all in fog itself.
+///  • Ground fog: a shallow layer lying on the road (<see cref="GroundFog"/>),
+///    thick in fog, thin in rain, and on its own on still, damp mornings around
+///    dawn before the sun burns it off. Drawn by <see cref="AtmosphericFog"/> on
+///    the camera, which also lights the fog with the headlamps and street lamps.
+///  • Lightning lights the fog up (<see cref="LightningSystem.Flash"/>).
+/// </summary>
 public class FogController : MonoBehaviour
 {
     public static FogController Instance { get; private set; }
@@ -36,6 +51,22 @@ public class FogController : MonoBehaviour
     public Color nightFogTint = new Color(0.03f, 0.04f, 0.09f, 1f);
     [Range(0f, 1f)] public float nightFogStrength = 0.75f;
 
+    [Header("Dynamic Fog")]
+    [Tooltip("How far visibility swings either way in fog, with time and from bank to bank.")]
+    [Range(0f, 0.8f)] public float fogDrift = 0.45f;
+    [Tooltip("The same for every other weather.")]
+    [Range(0f, 0.5f)] public float weatherDrift = 0.15f;
+    [Tooltip("Seconds for the fog to thicken and thin again.")]
+    public float driftPeriodSeconds = 90f;
+    [Tooltip("Rough size of a fog bank, metres.")]
+    public float fogBankMetres = 450f;
+
+    [Header("Ground Fog")]
+    [Tooltip("The shallow layer of fog on the road, drawn on the camera by AtmosphericFog.")]
+    public bool groundFogEnabled = true;
+    [Tooltip("Light the fog with headlamps and street lamps (beams you can see).")]
+    public bool volumetricLights = true;
+
     [Header("Transition Speed")]
     public float lerpSpeed = 0.4f;
     public float maxFogDensity = 0.03f;
@@ -47,6 +78,21 @@ public class FogController : MonoBehaviour
     private bool fogActive;
     Coroutine fadeRoutine;
     bool blending;
+    WeatherState fogState = WeatherState.Clear;
+    float fogIntensity;
+    Color baseColour;
+    bool baseColourSet;
+    float groundFogTarget;
+    AtmosphericFog effect;
+
+    /// <summary>0..1 how thick the fog lying on the road is now.</summary>
+    public float GroundFog { get; private set; }
+
+    /// <summary>How far ahead the player can see now, in metres (the distance fog's end).</summary>
+    public float CurrentVisibility => fogActive ? RenderSettings.fogEndDistance : clearVisibility;
+
+    /// <summary>Visibility multiplier from the fog's drift at the camera now (1 = as the weather says).</summary>
+    public float Drift { get; private set; } = 1f;
 
     /// <summary>
     /// True while weather fog owns <see cref="RenderSettings.fog"/>. The clear-sky
@@ -84,19 +130,107 @@ public class FogController : MonoBehaviour
 
     void Update()
     {
+        float dt = Time.deltaTime;
+        Camera camera = Camera.main;
+        Vector3 eye = camera != null ? camera.transform.position : Vector3.zero;
+
+        // Thicker and thinner with time, and from one bank to the next as the bus drives.
+        float timeNoise = Mathf.PerlinNoise(Time.time / Mathf.Max(1f, driftPeriodSeconds), 0.37f) * 2f - 1f;
+        float placeNoise = Mathf.PerlinNoise(eye.x / Mathf.Max(10f, fogBankMetres) + 11.3f,
+                                             eye.z / Mathf.Max(10f, fogBankMetres) + 5.1f) * 2f - 1f;
+        Drift = DriftFactor(fogState, timeNoise, placeNoise, fogDrift, weatherDrift);
+
+        TimeOfDaySystem clock = timeOfDay != null ? timeOfDay : TimeOfDaySystem.Instance;
+        float hour = clock != null ? clock.currentTimeMinutes / 60f : 12f;
+        groundFogTarget = groundFogEnabled
+            ? GroundFogFor(fogState, fogIntensity, hour, RoadConditions.Current.wetness) * Mathf.Clamp(2f - Drift, 0.5f, 1.5f)
+            : 0f;
+        GroundFog = Mathf.MoveTowards(GroundFog, Mathf.Clamp01(groundFogTarget), dt / 20f);
+        UpdateEffect(camera);
+
         if (!fogActive) return;
 
         RenderSettings.fogStartDistance = Mathf.Lerp(
-            RenderSettings.fogStartDistance, targetFogStart, Time.deltaTime * lerpSpeed);
+            RenderSettings.fogStartDistance, targetFogStart * Drift, dt * lerpSpeed);
 
         RenderSettings.fogEndDistance = Mathf.Lerp(
-            RenderSettings.fogEndDistance,   targetFogEnd,   Time.deltaTime * lerpSpeed);
+            RenderSettings.fogEndDistance,   targetFogEnd * Drift,   dt * lerpSpeed);
 
         RenderSettings.fogDensity = Mathf.Lerp(
-            RenderSettings.fogDensity, targetFogDensity, Time.deltaTime * lerpSpeed);
+            RenderSettings.fogDensity, targetFogDensity / Drift, dt * lerpSpeed);
 
-        RenderSettings.fogColor = Color.Lerp(
-            RenderSettings.fogColor, CurrentTint(), Time.deltaTime * lerpSpeed * 0.5f);
+        if (!baseColourSet) { baseColour = RenderSettings.fogColor; baseColourSet = true; }
+        baseColour = Color.Lerp(baseColour, CurrentTint(), dt * lerpSpeed * 0.5f);
+        RenderSettings.fogColor = LitByLightning(baseColour, LightningSystem.Flash);
+    }
+
+    /// <summary>The fog as a lightning flash lights it: brighter and colder for a moment.</summary>
+    public static Color LitByLightning(Color fogColour, float flash)
+    {
+        if (flash <= 0f) return fogColour;
+        Color lit = fogColour + new Color(0.55f, 0.6f, 0.7f) * (Mathf.Clamp(flash, 0f, 1.6f) * 0.45f);
+        lit.a = fogColour.a;
+        return lit;
+    }
+
+    /// <summary>
+    /// Visibility multiplier from two noises in -1..1, one drifting with time and
+    /// one with place: fog swings most, rain and haze a little, clear air not at all.
+    /// </summary>
+    public static float DriftFactor(WeatherState state, float timeNoise, float placeNoise, float fogAmount, float otherAmount)
+    {
+        float amount = state == WeatherState.Fog ? fogAmount : state == WeatherState.Clear ? 0f : otherAmount;
+        float noise = Mathf.Clamp(timeNoise, -1f, 1f) * 0.6f + Mathf.Clamp(placeNoise, -1f, 1f) * 0.4f;
+        return Mathf.Clamp(1f + amount * noise, 0.45f, 1.6f);
+    }
+
+    /// <summary>
+    /// How thick the fog lying on the road is, 0..1: thick in fog, a little in rain
+    /// and snow, and on still damp mornings a layer of its own that forms before
+    /// dawn and has burnt off by about nine.
+    /// </summary>
+    public static float GroundFogFor(WeatherState state, float intensity, float hour, float roadWetness)
+    {
+        float i = Mathf.Clamp01(intensity);
+        float fog;
+        switch (state)
+        {
+            case WeatherState.Fog: fog = Mathf.Lerp(0.55f, 1f, i); break;
+            case WeatherState.Drizzle: fog = 0.15f; break;
+            case WeatherState.LightRain: fog = 0.12f; break;
+            case WeatherState.HeavyRain: fog = 0.2f; break;
+            case WeatherState.Thunderstorm: fog = 0.25f; break;
+            case WeatherState.Overcast: fog = 0.06f; break;
+            case WeatherState.Snow: fog = 0.1f; break;
+            case WeatherState.Blizzard: fog = 0.3f; break;
+            default: fog = 0f; break;
+        }
+        bool still = state == WeatherState.Clear || state == WeatherState.PartlyCloudy || state == WeatherState.Overcast;
+        if (still)
+        {
+            float h = Mathf.Repeat(hour, 24f);
+            float dawn = 1f - Mathf.Clamp01(Mathf.Abs(h - 6f) / 3f);
+            fog = Mathf.Max(fog, 0.4f * dawn * Mathf.Lerp(0.4f, 1f, Mathf.Clamp01(roadWetness)));
+        }
+        return fog;
+    }
+
+    /// <summary>Puts the ground fog and lit-fog pass on the camera and keeps it fed.</summary>
+    void UpdateEffect(Camera camera)
+    {
+        if (camera == null) return;
+        if (effect == null || effect.gameObject != camera.gameObject)
+        {
+            effect = camera.GetComponent<AtmosphericFog>();
+            if (effect == null) effect = camera.gameObject.AddComponent<AtmosphericFog>();
+        }
+        float visibility = CurrentVisibility;
+        TimeOfDaySystem clock = timeOfDay != null ? timeOfDay : TimeOfDaySystem.Instance;
+        float night = clock != null ? clock.ArtificialLightFactor : 0f;
+        effect.groundFog = GroundFog;
+        effect.visibility = visibility;
+        effect.lightBeams = volumetricLights && night > 0.05f && visibility < 900f ? Mathf.Clamp01(night * 1.2f) : 0f;
+        effect.enabled = effect.groundFog > 0.005f || effect.lightBeams > 0.005f;
     }
 
     /// <summary>
@@ -121,6 +255,8 @@ public class FogController : MonoBehaviour
 
     public void SetFog(WeatherState state, float intensity)
     {
+        fogState = state;
+        fogIntensity = intensity;
         if (fadeRoutine != null) { StopCoroutine(fadeRoutine); fadeRoutine = null; }
         switch (state)
         {
@@ -228,6 +364,7 @@ public class FogController : MonoBehaviour
         }
 
         fogActive = false;
+        baseColourSet = false;
         RenderSettings.fogStartDistance = clearFogStart;
         RenderSettings.fogEndDistance = clearFogEnd;
         RenderSettings.fogColor = CurrentTint();

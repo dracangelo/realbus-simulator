@@ -12,6 +12,7 @@ public class RainController : MonoBehaviour
     public AudioSource rainAudio;
     public AudioClip lightRainClip;
     public AudioClip heavyRainClip;
+    [Tooltip("Unused: LightningSystem makes the thunder, timed to each strike's distance.")]
     public AudioClip thunderClip;
 
     [Header("Wet Road")]
@@ -61,7 +62,6 @@ public class RainController : MonoBehaviour
     Color lastRainTint = Color.clear;
     private WeatherState currentRainState = WeatherState.Clear;
     private Coroutine dryRoadRoutine;
-    private Coroutine thunderRoutine;
     private MaterialPropertyBlock wetRoadPropertyBlock;
 
     void Start()
@@ -112,6 +112,10 @@ public class RainController : MonoBehaviour
         if (drizzleParticles == null) drizzleParticles = BuildRainSystem("RainController_Drizzle", 0.5f, 14f);
         if (rainParticles == null) rainParticles = BuildRainSystem("RainController_Rain", 0.8f, 22f);
         if (thunderstormParticles == null) thunderstormParticles = BuildRainSystem("RainController_Thunderstorm", 1f, 32f);
+        EnsureRainAudio();
+        EnsureThunderEffect();
+        // Splashes where it lands, spray off the tyres, droplets out of the puddles.
+        if (GetComponent<RainSurfaceEffects>() == null) gameObject.AddComponent<RainSurfaceEffects>();
     }
 
     ParticleSystem BuildRainSystem(string name, float densityScale, float fallSpeed)
@@ -294,7 +298,6 @@ public class RainController : MonoBehaviour
             dryRoadRoutine = null;
         }
 
-        StopThunderIfInactive(state);
 
         switch (state)
         {
@@ -355,6 +358,29 @@ public class RainController : MonoBehaviour
         {
             ps.Stop();
         }
+    }
+
+    /// <summary>
+    /// The project ships no audio files, so without this the rain fell in silence:
+    /// an ambient source and two generated rain beds (WeatherAudio) when the scene
+    /// gives none.
+    /// </summary>
+    void EnsureRainAudio()
+    {
+        if (rainAudio == null)
+        {
+            rainAudio = gameObject.AddComponent<AudioSource>();
+            rainAudio.playOnAwake = false;
+            rainAudio.loop = true;
+            rainAudio.spatialBlend = 0f;
+            rainAudio.volume = 0f;
+            var profile = RealBusAudioManager.Instance != null ? RealBusAudioManager.Instance.productionProfile : null;
+            if (profile != null) rainAudio.outputAudioMixerGroup = profile.ambienceGroup;
+        }
+        if (lightRainClip == null)
+            lightRainClip = ProceduralAudio.ToClip("Generated Light Rain", WeatherAudio.RainLoop(6f, 0.25f, 31), true);
+        if (heavyRainClip == null)
+            heavyRainClip = ProceduralAudio.ToClip("Generated Heavy Rain", WeatherAudio.RainLoop(6f, 1f, 37), true);
     }
 
     void SetAudio(AudioClip clip, float volume)
@@ -453,7 +479,6 @@ public class RainController : MonoBehaviour
         StopAllParticles();
         StopLoopingRainAudio();
         SetWipers(false, 0f);
-        StopThunderIfInactive(WeatherState.Clear);
     }
 
     IEnumerator DryRoad()
@@ -474,45 +499,14 @@ public class RainController : MonoBehaviour
         dryRoadRoutine = null;
     }
 
-    IEnumerator ThunderEffect()
-    {
-        while (WeatherSystem.Instance != null &&
-               WeatherSystem.Instance.currentWeather == WeatherState.Thunderstorm)
-        {
-            yield return new WaitForSeconds(Random.Range(5f, 20f));
-
-            // Flash
-            if (WeatherSystem.Instance?.skyController != null)
-                WeatherSystem.Instance.skyController.TriggerLightningFlash();
-
-            // Thunder sound after delay
-            float dist = Random.Range(0.5f, 3f);
-            yield return new WaitForSeconds(dist);
-            if (rainAudio != null && thunderClip != null)
-            {
-                rainAudio.PlayOneShot(thunderClip, 0.8f);
-            }
-        }
-
-        thunderRoutine = null;
-    }
-
+    /// <summary>
+    /// Lightning and thunder are the LightningSystem's: it strikes at random
+    /// while the weather is a storm (and now and then in a heavy downpour), so
+    /// this only makes sure it exists.
+    /// </summary>
     void EnsureThunderEffect()
     {
-        if (thunderRoutine == null)
-            thunderRoutine = StartCoroutine(ThunderEffect());
-    }
-
-    void StopThunderIfInactive(WeatherState state)
-    {
-        if (state == WeatherState.Thunderstorm)
-            return;
-
-        if (thunderRoutine != null)
-        {
-            StopCoroutine(thunderRoutine);
-            thunderRoutine = null;
-        }
+        if (GetComponent<LightningSystem>() == null) gameObject.AddComponent<LightningSystem>();
     }
 
     void StopLoopingRainAudio()

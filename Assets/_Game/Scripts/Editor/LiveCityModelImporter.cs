@@ -577,8 +577,11 @@ public static class LiveCityModelImporter
         // Some packs keep the FBX in a "FBX" subfolder and the maps in a sibling
         // "textures" folder. Include sibling folders that do not contain another
         // model, so that layout works without borrowing another bus or tree.
+        // A model sitting directly in a top-level pack (e.g. unity models/environment)
+        // has the other packs as siblings: rain, roadhdri... are not its textures.
         string parent = Path.GetDirectoryName(folder);
         if (string.IsNullOrEmpty(parent) || !Directory.Exists(parent)) yield break;
+        if (IsPackRoot(parent)) yield break;
         string sourceFolder = Path.GetFullPath(folder);
         foreach (string sibling in Directory.GetDirectories(parent))
         {
@@ -587,6 +590,16 @@ public static class LiveCityModelImporter
             foreach (string file in Directory.GetFiles(sibling, "*", SearchOption.AllDirectories))
                 if (IsTextureFile(file)) yield return file;
         }
+    }
+
+    /// <summary>The folder that holds whole asset packs, or the project's Assets folder.</summary>
+    internal static bool IsPackRoot(string folder)
+    {
+        string path = folder.Replace('\\', '/').TrimEnd('/');
+        return path.Equals("Assets", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith("/Assets", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("Assets/unity models", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith("/Assets/unity models", StringComparison.OrdinalIgnoreCase);
     }
 
     internal static bool IsTextureFile(string path)

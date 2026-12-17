@@ -13,8 +13,13 @@
 // like is what it drives like:
 //   _RealBusRoadWetness  0..1  darker, glossier asphalt
 //   _RealBusRoadWater    0..1  puddles in low spots and the wheel ruts
+// The puddles come from _RealBusPuddleMap (Resources/Rain/RoadPuddleMap, set by
+// RoadPuddles), which the tyre model samples too, so the puddles you see are
+// the ones the wheels hit.
 //   _RealBusRoadSnow     0..1  snow cover, worn away in the wheel tracks
 //   _RealBusRoadIce      0..1  glassy black ice
+// and one from the weather:
+//   _RealBusRainRate     0..1  rain falling now: rings spreading in the puddles
 Shader "RealBus/Asphalt"
 {
     Properties
@@ -71,6 +76,38 @@ Shader "RealBus/Asphalt"
         float _RealBusRoadWater;
         float _RealBusRoadSnow;
         float _RealBusRoadIce;
+        float _RealBusRainRate;
+        sampler2D _RealBusPuddleMap;
+        float _RealBusPuddleMapOn;
+
+        float RippleHash(float2 p)
+        {
+            return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+        }
+
+        // Rings spreading from raindrops on standing water. Each cell of about
+        // 40 cm drops a ring at its own moment; only a share of the cells is
+        // active, set by how hard it is raining. Returns a tangent-space slope.
+        float2 RainRipples(float2 worldXZ, float rate)
+        {
+            float2 slope = 0;
+            [unroll]
+            for (int layer = 0; layer < 2; layer++)
+            {
+                float2 p = worldXZ * 2.4 + layer * float2(0.37, 0.71);
+                float2 id = floor(p);
+                float h = RippleHash(id + layer * 13.0);
+                float active = step(h, rate);
+                float2 centre = (float2(RippleHash(id + 3.1), RippleHash(id + 7.7)) - 0.5) * 0.5;
+                float t = frac(_Time.y * (1.0 + 0.4 * layer) + h * 7.0);
+                float2 d = frac(p) - 0.5 - centre;
+                float r = length(d);
+                float ring = r - t * 0.48;
+                float wave = sin(ring * 46.0) * (1.0 - smoothstep(0.0, 0.06, abs(ring))) * (1.0 - t);
+                slope += d / max(r, 1e-3) * wave * active;
+            }
+            return slope;
+        }
 
         struct Input
         {
@@ -137,15 +174,22 @@ Shader "RealBus/Asphalt"
             smoothness = lerp(smoothness, 0.8, wet);
             normalSample.xy *= lerp(1.0, 0.6, wet);
 
-            // Standing water: puddles grow out of the low spots of a second,
-            // larger wear octave, and the polished wheel ruts fill first.
-            float hollow = tex2D(_WearMap, IN.worldPos.xz / max(1.0, _WearTile * 0.37) + 0.31).r;
-            float threshold = lerp(1.02, 0.52, water);
+            // Standing water: puddles fill from the middle of each hollow of the
+            // puddle map outward, more in some places than others as a larger
+            // wear octave scales it, and the polished wheel ruts fill first.
+            // Same numbers as RoadPuddles.cs.
+            float wearOctave = tex2D(_WearMap, IN.worldPos.xz / max(1.0, _WearTile * 0.37) + 0.31).r;
+            float puddleMap = tex2D(_RealBusPuddleMap, IN.worldPos.xz / 12.0 + 0.31).r;
+            float hollow = _RealBusPuddleMapOn > 0.5 ? puddleMap * lerp(0.8, 1.15, wearOctave) : wearOctave;
+            float threshold = lerp(1.05, 0.55, water);
             float puddle = smoothstep(threshold, threshold + 0.06, hollow);
             puddle = max(puddle, wheel * smoothstep(0.35, 0.95, water) * 0.7) * step(0.001, water);
             albedo = lerp(albedo, albedo * 0.38, puddle);
             smoothness = lerp(smoothness, 0.97, puddle);
             normalSample.xy *= 1.0 - puddle * 0.95;
+            // Rain landing on the puddles and the filled ruts.
+            float rain = saturate(_RealBusRainRate);
+            normalSample.xy += RainRipples(IN.worldPos.xz, rain) * puddle * rain * 0.9 * (1.0 - snow);
 
             // Black ice: a clear glaze, slightly cold, close to mirror smooth.
             albedo = lerp(albedo, albedo * float3(0.86, 0.9, 0.98), ice * 0.5);

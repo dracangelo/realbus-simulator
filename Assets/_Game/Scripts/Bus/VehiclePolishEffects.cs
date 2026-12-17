@@ -31,6 +31,8 @@ public class VehiclePolishEffects : MonoBehaviour
         BuildRearLamps();
         // The player's bus gets wipers; they build themselves the first time it rains.
         if (bus != null && GetComponent<BusWipers>() == null) gameObject.AddComponent<BusWipers>().bus = bus;
+        // ...and rain on the windscreen for them to clear.
+        if (bus != null && GetComponent<WindscreenRain>() == null) gameObject.AddComponent<WindscreenRain>().bus = bus;
     }
 
     void Update()
@@ -40,9 +42,15 @@ public class VehiclePolishEffects : MonoBehaviour
         RoadSurfaceDetector detector = bus.GetComponent<RoadSurfaceDetector>();
         bool dirt = detector != null && detector.perWheelRoadTypes != null && detector.perWheelRoadTypes.Length > 0 && detector.perWheelRoadTypes[0] == RoadSurfaceDetector.RoadType.Dirt;
         float movement = Mathf.InverseLerp(4f, 45f, bus.currentSpeedKmh);
-        float rain = WeatherSystem.Instance != null ? WeatherSystem.Instance.weatherIntensity : 0f;
-        SetRate(roadDust, dirt ? movement * 35f * (1f - rain) : 0f);
-        SetRate(rainSpray, movement * rain * 48f);
+        // Spray comes off the water on the road, not out of the sky: none on a dry
+        // road under a grey sky, still some on a soaked road after the rain stops,
+        // and a burst through a puddle.
+        if (friction == null) friction = bus.GetComponent<RoadSurfaceFrictionController>();
+        RoadConditions.RoadWeather road = friction != null ? friction.roadWeather : RoadConditions.Current;
+        float puddle = friction != null ? friction.PuddleUnderWheels : 0f;
+        float spray = SprayAmount(road.wetness, road.standingWater, puddle);
+        SetRate(roadDust, dirt ? movement * 35f * (1f - Mathf.Clamp01(road.wetness)) : 0f);
+        SetRate(rainSpray, movement * spray * 60f);
 
         bool braking = bus.brakeInput > 0.05f || bus.ParkingBrakeActive || bus.ServiceBrakeInterlock;
         bool reversing = bus.transmissionData != null && bus.transmissionData.currentGear < 0;
@@ -50,6 +58,12 @@ public class VehiclePolishEffects : MonoBehaviour
         SetRearLampState(braking, reversing, tail);
         UpdateHeadlamps(tail);
     }
+
+    RoadSurfaceFrictionController friction;
+
+    /// <summary>0..1 how much spray the tyres throw up from the water on the road.</summary>
+    public static float SprayAmount(float wetness, float standingWater, float puddle)
+        => Mathf.Clamp01(0.25f * Mathf.Clamp01(wetness) + 0.55f * Mathf.Clamp01(standingWater) + 0.6f * Mathf.Clamp01(puddle));
 
     /// <summary>
     /// How bright the headlamps are, 0..1: on from dusk to dawn, and on in the
@@ -184,6 +198,8 @@ public class VehiclePolishEffects : MonoBehaviour
         // quality tier's pixel-light budget.
         headlampBeam.renderMode = LightRenderMode.ForcePixel;
         headlampBeam.intensity = 0f;
+        // In fog the beam shows in the air.
+        AtmosphericFog.RegisterLight(headlampBeam);
         headlampBeam.enabled = false;
     }
 
@@ -269,6 +285,7 @@ public class VehiclePolishEffects : MonoBehaviour
 
     void OnDestroy()
     {
+        if (headlampBeam != null) AtmosphericFog.UnregisterLight(headlampBeam);
         DestroyLampMaterials(brakeLampMaterials);
         DestroyLampMaterials(reverseLampMaterials);
         if (headlampLensMaterial != null) Destroy(headlampLensMaterial);

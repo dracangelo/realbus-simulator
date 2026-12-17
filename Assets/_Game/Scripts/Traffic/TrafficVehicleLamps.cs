@@ -10,6 +10,8 @@ public class TrafficVehicleLamps : MonoBehaviour
     static readonly Color IndicatorColor = new Color(1f, 0.55f, 0.05f);
     static Material sharedMaterial;
     static Material indicatorMaterial;
+    static Material reflectionMaterial;
+    static readonly Color ReflectionColor = new Color(1f, 0.07f, 0.035f);
 
     AIVehicleController fullAi;
     SplineVehicle spline;
@@ -19,6 +21,12 @@ public class TrafficVehicleLamps : MonoBehaviour
     // half of each flash: a car that is not signalling costs nothing extra.
     MeshRenderer leftIndicator, rightIndicator;
     float blinkOffset;
+    // Red streaks the rear lamps leave on a wet road, one per lamp.
+    MeshRenderer leftReflection, rightReflection;
+    MaterialPropertyBlock reflectionBlock;
+    float shownReflection = -1f;
+    // Where the rear lenses are, in the vehicle's local space, for the streaks.
+    float lampSideOffset, lampLocalY, lampRearZ, bodyBottomY;
 
     void Awake()
     {
@@ -44,6 +52,16 @@ public class TrafficVehicleLamps : MonoBehaviour
 
         lampRenderer.enabled = true;
         SetBrightness(0f);
+
+        if (leftReflection == null && lampSideOffset > 0f)
+        {
+            if (reflectionMaterial == null) reflectionMaterial = WetReflections.NewMaterial("Traffic Lamp Reflection", ReflectionColor);
+            float lampHeight = Mathf.Max(0.3f, lampLocalY - bodyBottomY);
+            leftReflection = WetReflections.Create(transform, new Vector3(-lampSideOffset, bodyBottomY + 0.05f, lampRearZ), lampHeight, reflectionMaterial, "Traffic Lamp Reflection L");
+            rightReflection = WetReflections.Create(transform, new Vector3(lampSideOffset, bodyBottomY + 0.05f, lampRearZ), lampHeight, reflectionMaterial, "Traffic Lamp Reflection R");
+            reflectionBlock = new MaterialPropertyBlock();
+        }
+        shownReflection = -1f;
 
         if (leftIndicator == null)
         {
@@ -81,6 +99,7 @@ public class TrafficVehicleLamps : MonoBehaviour
         float night = TimeOfDaySystem.Instance != null
             ? TimeOfDaySystem.Instance.ArtificialLightFactor : 0f;
         SetBrightness(Mathf.Max(Mathf.Clamp01(night) * 0.12f, braking ? 1f : 0f));
+        UpdateReflections(night, braking);
 
         if (leftIndicator == null) return;
         int signal = 0;
@@ -91,6 +110,26 @@ public class TrafficVehicleLamps : MonoBehaviour
             (signal != 0 || hazards) && LightSystem.BlinkPhase(Time.time + blinkOffset));
         if (leftIndicator.enabled != left) leftIndicator.enabled = left;
         if (rightIndicator.enabled != right) rightIndicator.enabled = right;
+    }
+
+    /// <summary>
+    /// Brightness of a rear lamp's streak on a wet road: the tail lamps' glow at
+    /// night, much brighter under braking, day or night.
+    /// </summary>
+    public static float ReflectionIntensity(float night01, bool braking)
+        => braking ? 1.6f : 0.55f * Mathf.Clamp01(night01);
+
+    void UpdateReflections(float night, bool braking)
+    {
+        if (leftReflection == null || rightReflection == null) return;
+        float intensity = WetReflections.RoadShowsReflections(RoadConditions.Current) ? ReflectionIntensity(night, braking) : 0f;
+        bool show = intensity > 0.02f;
+        if (leftReflection.enabled != show) { leftReflection.enabled = show; rightReflection.enabled = show; }
+        if (!show || Mathf.Abs(intensity - shownReflection) < 0.02f) return;
+        shownReflection = intensity;
+        reflectionBlock.SetFloat("_Intensity", intensity);
+        leftReflection.SetPropertyBlock(reflectionBlock);
+        rightReflection.SetPropertyBlock(reflectionBlock);
     }
 
     void SetBrightness(float brightness)
@@ -107,6 +146,8 @@ public class TrafficVehicleLamps : MonoBehaviour
 
     void OnDestroy()
     {
+        // Only the generated lens meshes are ours to destroy; the reflection
+        // streaks use Unity's built-in quad.
         foreach (var renderer in new[] { lampRenderer, leftIndicator, rightIndicator })
         {
             if (renderer == null) continue;
@@ -155,7 +196,8 @@ public class TrafficVehicleLamps : MonoBehaviour
         bool hasBounds = false;
         foreach (Renderer candidate in GetComponentsInChildren<Renderer>(true))
         {
-            if (candidate == null || candidate == lampRenderer || candidate == leftIndicator || candidate == rightIndicator) continue;
+            if (candidate == null || candidate == lampRenderer || candidate == leftIndicator || candidate == rightIndicator ||
+                candidate == leftReflection || candidate == rightReflection) continue;
             if (!hasBounds) { bounds = candidate.bounds; hasBounds = true; }
             else bounds.Encapsulate(candidate.bounds);
         }
@@ -186,7 +228,8 @@ public class TrafficVehicleLamps : MonoBehaviour
         for (int i = 0; i < renderers.Length; i++)
         {
             Renderer candidate = renderers[i];
-            if (candidate == null || candidate.gameObject == lampRenderer.gameObject) continue;
+            if (candidate == null || candidate.gameObject == lampRenderer.gameObject ||
+                candidate == leftReflection || candidate == rightReflection) continue;
             if (!hasBounds) { bounds = candidate.bounds; hasBounds = true; }
             else bounds.Encapsulate(candidate.bounds);
         }
@@ -198,6 +241,10 @@ public class TrafficVehicleLamps : MonoBehaviour
         float lampHeight = Mathf.Clamp(height * 0.075f, 0.055f, 0.11f);
         float sideOffset = Mathf.Max(lampWidth * 1.1f, widthMeters * 0.31f);
         float rearZ = center.z - Mathf.Max(0.8f, lengthMeters * 0.47f) - 0.025f;
+        lampSideOffset = sideOffset;
+        lampLocalY = lampY;
+        lampRearZ = rearZ;
+        bodyBottomY = center.y - height * 0.5f;
 
         var mesh = new Mesh { name = "Traffic Rear Lamp Lenses" };
         mesh.vertices = new[]

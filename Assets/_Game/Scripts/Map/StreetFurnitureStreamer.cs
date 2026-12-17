@@ -48,6 +48,8 @@ public class StreetFurnitureStreamer : MonoBehaviour
     public float lightIntensity = 2.4f;
     public float glassEmission = 3.2f;
     public float poolIntensity = 0.55f;
+    [Tooltip("Brightness of each lamp's streak on a wet road at night.")]
+    public float wetReflectionIntensity = 1.4f;
 
     // ------------------------------------------------------------------ plan state
 
@@ -87,6 +89,9 @@ public class StreetFurnitureStreamer : MonoBehaviour
     readonly Dictionary<Material, Material> emissiveCopies = new();
     readonly Dictionary<Material, Color> emissiveBase = new();
     readonly List<Renderer> poolRenderers = new();
+    readonly List<Renderer> reflectionRenderers = new();
+    Material reflectionMaterial;
+    bool reflectionsVisible;
     readonly List<Light> realtime = new();
     Material poolMaterial;
     float lastNight = -1f;
@@ -124,6 +129,7 @@ public class StreetFurnitureStreamer : MonoBehaviour
         if (root != null) FloatingOriginManager.Unregister(root);
         foreach (var copy in emissiveCopies.Values) if (copy != null) Destroy(copy);
         if (poolMaterial != null) Destroy(poolMaterial);
+        if (reflectionMaterial != null) Destroy(reflectionMaterial);
         if (Instance == this) Instance = null;
     }
 
@@ -540,6 +546,18 @@ public class StreetFurnitureStreamer : MonoBehaviour
             renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
             renderer.enabled = poolsVisible;
             poolRenderers.Add(renderer);
+
+            // On a wet road the lamp also leaves a streak toward the viewer.
+            if (reflectionMaterial == null)
+                reflectionMaterial = WetReflections.NewMaterial("LampReflection (runtime)", lampColor,
+                    wetReflectionIntensity * Mathf.Clamp01(lastNight));
+            MeshRenderer streak = WetReflections.Create(go.transform, new Vector3(head.x, 0.07f, head.z),
+                Mathf.Max(1f, head.y), reflectionMaterial, "LampReflection");
+            if (streak != null)
+            {
+                streak.enabled = reflectionsVisible;
+                reflectionRenderers.Add(streak);
+            }
         }
     }
 
@@ -583,6 +601,19 @@ public class StreetFurnitureStreamer : MonoBehaviour
                 poolMaterial.SetColor("_Color", lampColor);
                 poolMaterial.SetFloat("_Intensity", poolIntensity * night);
             }
+            if (reflectionMaterial != null)
+            {
+                reflectionMaterial.SetColor("_Color", lampColor);
+                reflectionMaterial.SetFloat("_Intensity", wetReflectionIntensity * night);
+            }
+        }
+
+        bool wantReflections = night > 0.01f && WetReflections.RoadShowsReflections(RoadConditions.Current);
+        if (wantReflections != reflectionsVisible)
+        {
+            reflectionsVisible = wantReflections;
+            reflectionRenderers.RemoveAll(r => r == null);
+            foreach (var renderer in reflectionRenderers) renderer.enabled = wantReflections;
         }
 
         bool wantPools = night > 0.01f;
@@ -613,6 +644,8 @@ public class StreetFurnitureStreamer : MonoBehaviour
             light.renderMode = LightRenderMode.Auto;
             light.enabled = false;
             realtime.Add(light);
+            // The nearest lamps light the fog under them.
+            AtmosphericFog.RegisterLight(light);
         }
         if (wanted == 0)
         {

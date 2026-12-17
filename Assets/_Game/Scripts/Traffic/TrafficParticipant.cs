@@ -5,6 +5,8 @@ using UnityEngine;
 public class TrafficParticipant : MonoBehaviour
 {
     static readonly List<TrafficParticipant> active = new List<TrafficParticipant>();
+    /// <summary>Every traffic body on the road now, the player's bus included. Read only.</summary>
+    public static IReadOnlyList<TrafficParticipant> Active => active;
 
     /// <summary>
     /// No following rule can matter beyond this distance: even at 100 km/h the

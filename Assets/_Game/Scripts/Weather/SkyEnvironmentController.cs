@@ -522,6 +522,7 @@ public class SkyEnvironmentController : MonoBehaviour
         UpdateHdriLayer(dt, sunElevation, toSun, skyTint);
 
         Color cloudTint = CloudTintFor(daylight, skyTint, cloudDarkness, dayCloudColor, nightCloudColor, stormDarkening);
+        cloudTint = LitByLightning(cloudTint, LightningSystem.Flash);
         cloudTint.a = Mathf.Lerp(minCloudAlpha, maxCloudAlpha, cloudCoverage) * (1f - hdriWeight * hdriCloudSuppression);
         if (cloudRenderer != null && cloudRenderer.sharedMaterial != null)
             SetMaterialColor(cloudRenderer.sharedMaterial, cloudTint);
@@ -573,9 +574,23 @@ public class SkyEnvironmentController : MonoBehaviour
         Color tint = SkyHdriLibrary.TintFor(sky.exposure, SkyLightLevelFor(sunElevation), cloudDarkness, stormDarkening, skyTint);
         // The tint is a linear multiplier; material colours are authored in gamma
         // space and converted on upload in a linear project.
-        Color authored = tint.gamma;
+        Color authored = LitByLightning(tint.gamma, LightningSystem.Flash);
         authored.a = hdriWeight;
         SetMaterialColor(hdriMaterial, authored);
+    }
+
+    static readonly Color LightningCloudColor = new Color(0.86f, 0.9f, 1f);
+
+    /// <summary>
+    /// A cloud or sky colour lit from inside by a lightning flash: drawn toward a
+    /// cold white by the flash level (0 none, 1 and over a close strike), alpha kept.
+    /// </summary>
+    public static Color LitByLightning(Color colour, float flash)
+    {
+        if (flash <= 0f) return colour;
+        Color lit = Color.Lerp(colour, LightningCloudColor, Mathf.Clamp01(flash * 0.8f));
+        lit.a = colour.a;
+        return lit;
     }
 
     void PositionMoon(Vector3 toSun, bool isNight)
@@ -609,7 +624,8 @@ public class SkyEnvironmentController : MonoBehaviour
         if (skybox.HasProperty("_SkyTint")) skybox.SetColor("_SkyTint", tint);
         if (skybox.HasProperty("_GroundColor"))
             skybox.SetColor("_GroundColor", Color.Lerp(new Color(0.10f, 0.11f, 0.13f), new Color(0.36f, 0.35f, 0.32f), daylight));
-        if (skybox.HasProperty("_Exposure")) skybox.SetFloat("_Exposure", Mathf.Max(0.01f, skyExposure));
+        if (skybox.HasProperty("_Exposure"))
+            skybox.SetFloat("_Exposure", Mathf.Max(0.01f, skyExposure) * (1f + 4f * LightningSystem.Flash));
         if (skybox.HasProperty("_AtmosphereThickness"))
             skybox.SetFloat("_AtmosphereThickness",
                 Mathf.Lerp(clearAtmosphereThickness, stormAtmosphereThickness, cloudCoverage));

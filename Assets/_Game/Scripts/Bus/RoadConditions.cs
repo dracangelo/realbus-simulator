@@ -22,6 +22,8 @@ public static class RoadConditions
         [Tooltip("Water film deep enough to aquaplane on; drains soon after heavy rain.")] public float standingWater;
         [Tooltip("Packed snow on the road.")] public float snowCover;
         [Tooltip("Glaze / black ice.")] public float ice;
+        [Tooltip("Oil, rubber and dust that builds up on a dry road. The first rain lifts it into a greasy film; steady rain washes it away.")]
+        public float residue;
     }
 
     /// <summary>Tyre-road behaviour at one wheel.</summary>
@@ -39,12 +41,20 @@ public static class RoadConditions
     {
         public float dryGrip, wetGrip, dryRolling, wetRolling, roughness, bumpWavelength;
         public bool aquaplanes;
+        [Tooltip("A sealed surface that holds an oil film (asphalt, setts), not loose earth.")]
+        public bool paved;
     }
 
     // Packed snow and glaze ice, relative to dry asphalt (~0.9 μ for a bus tyre).
     public const float SnowGrip = 0.35f;
     public const float IceGrip = 0.14f;
     public const float SnowRollingResistance = 0.025f;
+    /// <summary>
+    /// Share of grip a fully greasy road loses when it first gets wet. Traffic
+    /// police everywhere warn about the first rain after a dry spell: oil and
+    /// rubber float up into a film before the rain is heavy enough to wash it off.
+    /// </summary>
+    public const float FirstRainSlickness = 0.28f;
 
     public static SurfaceProfile ProfileFor(RoadSurfaceDetector.RoadType type)
     {
@@ -53,15 +63,15 @@ public static class RoadConditions
             case RoadSurfaceDetector.RoadType.Cobblestone:
                 // Polished setts are notorious in the wet.
                 return new SurfaceProfile { dryGrip = 0.85f, wetGrip = 0.5f, dryRolling = 0.014f, wetRolling = 0.016f,
-                    roughness = 0.55f, bumpWavelength = 0.6f, aquaplanes = true };
+                    roughness = 0.55f, bumpWavelength = 0.6f, aquaplanes = true, paved = true };
             case RoadSurfaceDetector.RoadType.Dirt:
                 // Murram / gravel: loose when dry, mud when wet. Water soaks in
                 // rather than standing as a film, so it does not aquaplane.
                 return new SurfaceProfile { dryGrip = 0.65f, wetGrip = 0.38f, dryRolling = 0.035f, wetRolling = 0.08f,
-                    roughness = 0.85f, bumpWavelength = 1.6f, aquaplanes = false };
+                    roughness = 0.85f, bumpWavelength = 1.6f, aquaplanes = false, paved = false };
             default:
                 return new SurfaceProfile { dryGrip = 1f, wetGrip = 0.7f, dryRolling = 0.0075f, wetRolling = 0.009f,
-                    roughness = 0.06f, bumpWavelength = 2.5f, aquaplanes = true };
+                    roughness = 0.06f, bumpWavelength = 2.5f, aquaplanes = true, paved = true };
         }
     }
 
@@ -76,6 +86,7 @@ public static class RoadConditions
         float grip = Mathf.Lerp(profile.dryGrip, profile.wetGrip, wet);
         float slide = Mathf.Lerp(1f, 0.8f, wet);
         float rolling = Mathf.Lerp(profile.dryRolling, profile.wetRolling, wet);
+        if (profile.paved) grip *= FirstRainFactor(weather.residue, wet);
         if (profile.aquaplanes) grip *= AquaplaningFactor(weather.standingWater, speedKmh);
 
         grip = Mathf.Lerp(grip, Mathf.Min(grip, SnowGrip), snow);
@@ -108,6 +119,21 @@ public static class RoadConditions
         return 1f - 0.5f * Mathf.Clamp01(standingWater) * speedFactor;
     }
 
+    /// <summary>
+    /// Grip left by the greasy film of a first rain: none lost on a clean or a dry
+    /// road, most lost on a road that is properly wet but not yet washed clean.
+    /// </summary>
+    public static float FirstRainFactor(float residue, float wetness)
+        => 1f - FirstRainSlickness * Mathf.Clamp01(residue) * Mathf.Clamp01(wetness);
+
+    /// <summary>
+    /// How fast rain rinses the film off, relative to a downpour: running water
+    /// does the work, so drizzle barely cleans the road and keeps it greasy for
+    /// a long time while a storm has it clean in a couple of minutes.
+    /// </summary>
+    public static float WashFlow(RoadWeather target)
+        => Mathf.Clamp01(target.standingWater + 0.1f * target.wetness);
+
     /// <summary>The road state a weather would settle to if it lasted.</summary>
     public static RoadWeather TargetFor(WeatherState state, float intensity, float temperatureC)
     {
@@ -125,7 +151,10 @@ public static class RoadConditions
         }
         rain *= strength; water *= strength; snow *= strength;
 
-        var target = new RoadWeather { wetness = rain, standingWater = water, snowCover = snow };
+        // Dry weather that lasted would leave the road coated; rain or snow that
+        // lasted would leave it rinsed.
+        float residue = rain > 0.05f || snow > 0.05f ? 0f : 1f;
+        var target = new RoadWeather { wetness = rain, standingWater = water, snowCover = snow, residue = residue };
         if (temperatureC <= 0f)
         {
             // Rain on a frozen road glazes over.
@@ -147,7 +176,8 @@ public static class RoadConditions
     /// </summary>
     public static RoadWeather Step(RoadWeather current, RoadWeather target, float deltaTime, float temperatureC,
         float wettingSeconds = 45f, float dryingSeconds = 300f, float drainSeconds = 40f,
-        float snowSettleSeconds = 150f, float snowMeltSeconds = 600f)
+        float snowSettleSeconds = 150f, float snowMeltSeconds = 600f,
+        float residueBuildSeconds = 1200f, float residueWashSeconds = 120f)
     {
         float dt = Mathf.Max(0f, deltaTime);
         bool freezing = temperatureC <= 0f;
@@ -166,6 +196,18 @@ public static class RoadConditions
         // A wet road below freezing becomes black ice even after the rain stops.
         float iceTarget = freezing ? Mathf.Max(target.ice, current.wetness) : 0f;
         current.ice = Approach(current.ice, iceTarget, dt, 60f, 120f);
+
+        // The film only builds on a dry road and only rinses off in running water.
+        if (target.residue > current.residue)
+        {
+            if (current.wetness < 0.15f)
+                current.residue = Mathf.MoveTowards(current.residue, target.residue, dt / Mathf.Max(0.01f, residueBuildSeconds));
+        }
+        else
+        {
+            float flow = WashFlow(target);
+            current.residue = Mathf.MoveTowards(current.residue, target.residue, dt * flow / Mathf.Max(0.01f, residueWashSeconds));
+        }
         return current;
     }
 
@@ -181,11 +223,46 @@ public static class RoadConditions
     public static readonly int WaterId = Shader.PropertyToID("_RealBusRoadWater");
     public static readonly int SnowId = Shader.PropertyToID("_RealBusRoadSnow");
     public static readonly int IceId = Shader.PropertyToID("_RealBusRoadIce");
+    public static readonly int RainRateId = Shader.PropertyToID("_RealBusRainRate");
+    static float publishedRain = -1f;
+
+    /// <summary>
+    /// How hard rain is falling, 0..1, for the puddle ripples and the windscreen.
+    /// Snow and fog are not rain; a storm is the heaviest.
+    /// </summary>
+    public static float RainfallRate(WeatherState state, float intensity)
+    {
+        float i = Mathf.Clamp01(intensity);
+        switch (state)
+        {
+            case WeatherState.Drizzle: return Mathf.Lerp(0.12f, 0.25f, i);
+            case WeatherState.LightRain: return Mathf.Lerp(0.3f, 0.5f, i);
+            case WeatherState.HeavyRain: return Mathf.Lerp(0.65f, 0.85f, i);
+            case WeatherState.Thunderstorm: return Mathf.Lerp(0.85f, 1f, i);
+            default: return 0f;
+        }
+    }
+
+    /// <summary>Pushes the rainfall rate to the shaders.</summary>
+    public static void PublishRain(float rate)
+    {
+        rate = Mathf.Clamp01(rate);
+        if (Mathf.Abs(rate - publishedRain) < .004f) return;
+        publishedRain = rate;
+        Shader.SetGlobalFloat(RainRateId, rate);
+    }
     static RoadWeather published = new RoadWeather { wetness = -1f };
+
+    /// <summary>
+    /// The road state the player's bus is driving on, as last published. Traffic
+    /// and the HUD read it so the whole city agrees on how wet the road is.
+    /// </summary>
+    public static RoadWeather Current { get; private set; }
 
     /// <summary>Pushes the road state to the shaders; skips writes that would not show.</summary>
     public static void PublishToShaders(RoadWeather weather)
     {
+        Current = weather;
         if (Mathf.Abs(weather.wetness - published.wetness) < .004f &&
             Mathf.Abs(weather.standingWater - published.standingWater) < .004f &&
             Mathf.Abs(weather.snowCover - published.snowCover) < .004f &&

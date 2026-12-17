@@ -60,6 +60,7 @@
     <Compile Include="Assets/_Game/Scripts/Bus/BusSpec.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/LoadingScreenUI.cs" />
     <Compile Include="Assets/_Game/Scripts/Traffic/AmbulanceBehaviour.cs" />
+    <Compile Include="Assets/_Game/Scripts/Audio/WeatherAudio.cs" />
     <Compile Include="Assets/_Game/Scripts/City/CityDefinition.cs" />
     <Compile Include="Assets/_Game/Scripts/Weather/WeatherPhysics.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/MainMenuUI.cs" />
@@ -71,6 +72,7 @@
     <Compile Include="Assets/_Game/Scripts/Bus/RuntimeVehiclePackDownloader.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/DynamicEventSystem.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/BusSurfaceLoads.cs" />
+    <Compile Include="Assets/_Game/Scripts/Weather/AtmosphericFog.cs" />
     <Compile Include="Assets/_Game/Scripts/OSM/BusRouteParser.cs" />
     <Compile Include="Assets/_Game/Scripts/OSM/RoadGradeBaker.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/KerbsideParking.cs" />
@@ -92,6 +94,7 @@
     <Compile Include="Assets/_Game/Scripts/Map/BusRoute.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/PhysicsValidationRecorder.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/PassengerCountUI.cs" />
+    <Compile Include="Assets/_Game/Scripts/Bus/RoadPuddles.cs" />
     <Compile Include="Assets/_Game/Scripts/Progress/XPSystem.cs" />
     <Compile Include="Assets/_Game/Scripts/Progress/DailyChallengeManager.cs" />
     <Compile Include="Assets/_Game/Scripts/Traffic/TrafficHorn.cs" />
@@ -141,6 +144,7 @@
     <Compile Include="Assets/_Game/Scripts/Weather/WindSystem.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/BusStabilityAssist.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/BusController.cs" />
+    <Compile Include="Assets/_Game/Scripts/Weather/LightningSystem.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/WaybillSlip.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/BusStopPosterBuilder.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/CoordinateConverter.cs" />
@@ -162,6 +166,7 @@
     <Compile Include="Assets/_Game/Scripts/Util/TrafficPresentationCull.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/WeatherUI.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/SteeringWheelControl.cs" />
+    <Compile Include="Assets/_Game/Scripts/Weather/WetReflections.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/SlippyTileCoverage.cs" />
     <Compile Include="Assets/_Game/Scripts/City/CityConfig.cs" />
     <Compile Include="Assets/_Game/Scripts/Traffic/SplineVehicle.cs" />
@@ -207,6 +212,8 @@
     <Compile Include="Assets/_Game/Scripts/City/CityManager.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/CountrySelectUI.cs" />
     <Compile Include="Assets/_Game/Scripts/Progress/UpgradeManager.cs" />
+    <Compile Include="Assets/_Game/Scripts/Util/Money.cs" />
+    <Compile Include="Assets/_Game/Scripts/Bus/WindscreenRain.cs" />
     <Compile Include="Assets/_Game/Scripts/Traffic/TrafficPoliceDirector.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/OfflineCacheManager.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/MissionResultUI.cs" />
@@ -235,6 +242,7 @@
     <Compile Include="Assets/_Game/Scripts/OSM/ProceduralBuildingFill.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/FloatingOriginManager.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/RouteRecoverySystem.cs" />
+    <Compile Include="Assets/_Game/Scripts/Weather/SolarCalculator.cs" />
     <Compile Include="Assets/_Game/Scripts/Weather/RainController.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/StreetFurnitureStreamer.cs" />
     <Compile Include="Assets/_Game/Scripts/Debug/StopPropSpawner.cs" />
@@ -255,6 +263,7 @@
     <Compile Include="Assets/_Game/Scripts/Progress/BalanceTelemetryRecorder.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/AerodynamicsSystem.cs" />
     <Compile Include="Assets/_Game/Scripts/Util/BuiltInShaders.cs" />
+    <Compile Include="Assets/_Game/Scripts/Weather/RainSurfaceEffects.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/SubtitleManager.cs" />
     <Compile Include="Assets/_Game/Scripts/Traffic/VehiclePool.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/WorldReadiness.cs" />
@@ -297,6 +306,7 @@
     <Compile Include="Assets/_Game/Scripts/OSM/OSMLoader.cs" />
     <Compile Include="Assets/_Game/Scripts/Traffic/ScheduledTrafficTier.cs" />
     <Compile Include="Assets/_Game/Scripts/Audio/IRealBusAudioEventSink.cs" />
+    <Compile Include="Assets/_Game/Scripts/Traffic/TrafficWeather.cs" />
     <Compile Include="Assets/_Game/Scripts/Passengers/PassengerManager.cs" />
     <Compile Include="Assets/_Game/Scripts/UI/VisualQualityController.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/RoadSurfaceDetector.cs" />
@@ -330,6 +340,7 @@
     <Compile Include="Assets/_Game/Scripts/Traffic/AIRoadGraph.cs" />
     <Compile Include="Assets/_Game/Scripts/City/RuntimeCityContentStore.cs" />
     <Compile Include="Assets/_Game/Scripts/OSM/RoadWidthPolicy.cs" />
+    <Compile Include="Assets/_Game/Scripts/Weather/CityTimeZone.cs" />
     <Compile Include="Assets/_Game/Scripts/OSM/OSMBuildingLoader.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/VehiclePolishEffects.cs" />
     <Compile Include="Assets/_Game/Scripts/Map/MedianBarrierStyle.cs" />
@@ -344,12 +355,16 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="Assets/_Game/Shaders/RealBusLightPool.shader" />
+    <None Include="Assets/_Game/Resources/Shaders/RealBusLightningBolt.shader" />
     <None Include="Assets/_Game/GameScripts.asmdef" />
+    <None Include="Assets/_Game/Resources/Shaders/RealBusWetReflection.shader" />
     <None Include="Assets/_Game/Resources/Shaders/RealBusCinematicGrade.shader" />
     <None Include="Assets/_Game/Shaders/RealBusFacade.shader" />
     <None Include="Assets/_Game/Shaders/RealBusRoof.shader" />
     <None Include="Assets/_Game/Shaders/RealBusBusPaint.shader" />
     <None Include="Assets/_Game/Shaders/RealBusAsphalt.shader" />
+    <None Include="Assets/_Game/Resources/Shaders/RealBusAtmosphericFog.shader" />
+    <None Include="Assets/_Game/Resources/Shaders/RealBusWindscreenRain.shader" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="UnityEngine">

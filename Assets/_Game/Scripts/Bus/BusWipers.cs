@@ -40,6 +40,26 @@ public class BusWipers : MonoBehaviour
     /// <summary>True while an arm is off its rest position.</summary>
     public bool IsMoving => phase > 0f;
 
+    // Geometry for the water on the glass (WindscreenRain), in the bus's local
+    // space: the arms turn about local Z from their pivots, and the blade covers
+    // BladeInner..BladeOuter metres out along the arm.
+    /// <summary>True once the arms exist.</summary>
+    public bool Built => built && pivots != null;
+    /// <summary>Arm angle now, degrees about local Z (<see cref="parkedAngle"/> at rest).</summary>
+    public float CurrentAngle { get; private set; }
+    public float BladeInner { get; private set; }
+    public float BladeOuter { get; private set; }
+    /// <summary>The windscreen the arms sweep: x and y extents in bus-local metres.</summary>
+    public Rect GlassRect { get; private set; }
+    /// <summary>Bus-local Z of the face of the glass.</summary>
+    public float GlassZ { get; private set; }
+    public int PivotCount => pivots != null ? pivots.Length : 0;
+    public Vector2 PivotXY(int index)
+    {
+        Transform pivot = pivots != null && index >= 0 && index < pivots.Length ? pivots[index] : null;
+        return pivot != null ? (Vector2)pivot.localPosition : Vector2.zero;
+    }
+
     void Awake()
     {
         if (bus == null) bus = GetComponent<BusController>();
@@ -97,6 +117,7 @@ public class BusWipers : MonoBehaviour
 
     void ApplyAngle(float angle)
     {
+        CurrentAngle = angle;
         if (pivots == null) return;
         Quaternion rotation = Quaternion.Euler(0f, 0f, angle);
         for (int i = 0; i < pivots.Length; i++)
@@ -125,6 +146,13 @@ public class BusWipers : MonoBehaviour
         // the glass is a little below it.
         float baseY = body.min.y + height * 0.40f;
         float length = Mathf.Min(width * 0.42f, height * 0.35f, 1.1f);
+        // Blade: centred 0.56 of the way out, 0.86 of the arm long (see CreatePart below).
+        BladeInner = length * (0.56f - 0.43f);
+        BladeOuter = length * (0.56f + 0.43f);
+        GlassZ = front;
+        float glassTop = Mathf.Min(body.max.y - 0.08f, body.min.y + height * 0.93f);
+        float glassHalf = width * 0.47f;
+        GlassRect = Rect.MinMaxRect(body.center.x - glassHalf, baseY - 0.06f, body.center.x + glassHalf, glassTop);
 
         Shader shader = Shader.Find("Standard");
         if (shader != null)
