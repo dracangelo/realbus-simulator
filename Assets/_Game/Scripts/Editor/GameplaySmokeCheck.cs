@@ -123,6 +123,11 @@ public static class GameplaySmokeCheck
     }
 
     static readonly List<RouteStopReport> routeStops = new List<RouteStopReport>();
+    // Slip audit: how far each moving traffic body's travel strays from where it points.
+    static readonly Dictionary<Transform, (Vector3 position, Vector3 forward)> slipLast = new Dictionary<Transform, (Vector3, Vector3)>();
+    static float slipLastTime = -1f;
+    static int slipSamples, slipOver15, slipOver30, slipBackwards, slipLogged;
+    static float slipWorst;
     static readonly List<Transform> trafficMotionBodies = new List<Transform>();
     static readonly List<Vector3> trafficMotionStarts = new List<Vector3>();
     static float trafficMotionAt = -1f;
@@ -156,6 +161,9 @@ public static class GameplaySmokeCheck
         sampled = false;
         captureStage = 0;
         passed = false;
+        // The asset is made on first editor load; a headless run may come first.
+        var look = AssetDatabase.LoadAssetAtPath<CinematicLookSettings>(CinematicLookBuilder.AssetPath);
+        if (look == null || look.resources == null) CinematicLookBuilder.Build();
         EditorSceneManager.OpenScene("Assets/_Game/Scenes/GameScene.unity");
         SessionState.SetBool("RealBus.SmokeCheck", true);
         EditorApplication.EnterPlaymode();
@@ -410,6 +418,7 @@ public static class GameplaySmokeCheck
             lastTelemetrySecond = second;
             Debug.Log($"SMOKE telemetry t={second} speed={bus.currentSpeedKmh:F1} rpm={bus.currentRPM:F0} gear={bus.transmissionData.currentGear} automatic={bus.transmissionData.automatic} throttle={bus.throttleInput} assist={bus.AssistThrottleLimit:F2} brake={bus.brakeInput}/{bus.AssistBrakeFloor:F2} tilt={Vector3.Angle(bus.transform.up, Vector3.up):F1}");
         }
+        SampleTrafficSlip();
         if (Time.time - sampledAt < driveDuration) return;
         if (captureStage == 0)
         {
@@ -418,7 +427,10 @@ public static class GameplaySmokeCheck
         var infill = Object.FindAnyObjectByType<ProceduralBuildingFill>();
         var mappedBuilder = Object.FindAnyObjectByType<OSMBuildingMeshBuilder>();
         Debug.Log($"SMOKE trafficSide={(CityManager.Instance?.activeCountry?.DrivesOnLeft == true ? "left" : "right")} syntheticBuildings={infill?.ActiveCount} importedBuildings={infill?.ImportedCount} mappedBuildings={mappedBuilder?.ActiveBuildingCount} importedMapped={mappedBuilder?.ImportedMappedCount} importedMappedTriangles={mappedBuilder?.ImportedMappedTriangles}");
-        passed &= CheckTraffic();
+        // Both audits always run and log, even when the first fails.
+        bool trafficOk = CheckTraffic();
+        trafficOk &= LogTrafficSlip();
+        bool cinematicOk = LogCinematicLook();
         if (bus != null)
         {
             Debug.Log($"SMOKE physics position={bus.transform.position} kinematic={bus.Rigidbody.isKinematic} constraints={bus.Rigidbody.constraints} rpm={bus.currentRPM} gear={bus.transmissionData.currentGear} brakeInput={bus.brakeInput} com={bus.Rigidbody.centerOfMass} steer={bus.steerInput}");
@@ -434,7 +446,8 @@ public static class GameplaySmokeCheck
                 Debug.Log($"SMOKE overlap={collider.name} parent={collider.transform.parent?.name} bounds={collider.bounds} busPart={collider.transform.IsChildOf(bus.transform)}");
         }
         int screenCameras = Object.FindObjectsByType<Camera>().Count(c => c.enabled && c.targetTexture == null);
-        passed = moved > 1 && screenCameras == 1 && OSMLoader.Instance != null && OSMLoader.Instance.dataLoaded;
+        passed = moved > 1 && screenCameras == 1 && OSMLoader.Instance != null && OSMLoader.Instance.dataLoaded
+            && trafficOk && cinematicOk;
         if (extended) passed &= peakSpeed > 40f && highestGear > 0 && maxCameraRoll < 1f;
         Debug.Log($"SMOKE peakSpeed={peakSpeed:F1} highestGear={highestGear} maxCameraRoll={maxCameraRoll:F2}");
         Debug.Log($"SMOKE screenCameras={screenCameras} passed={passed}");
@@ -828,6 +841,73 @@ public static class GameplaySmokeCheck
     /// whether their materials carry the pack's texture, and how far each active vehicle
     /// sits from the lane its own graph link assigns it.
     /// </summary>
+    /// <summary>
+    /// Samples every moving traffic body once a frame: the angle between the way it
+    /// travelled since the last frame and the way its body points. A car that moves
+    /// along a line it is not facing is what reads as "driving sideways".
+    /// </summary>
+    static void SampleTrafficSlip()
+    {
+        float now = Time.time;
+        float dt = slipLastTime < 0f ? 0f : now - slipLastTime;
+        slipLastTime = now;
+        void Sample(Transform body, string tier, bool changing)
+        {
+            Vector3 position = body.position;
+            if (slipLast.TryGetValue(body, out var last) && dt > 0f && dt < 1.5f)
+            {
+                Vector3 moved = position - last.position; moved.y = 0f;
+                float speed = moved.magnitude / dt;
+                if (speed > 2.5f && speed < 40f)
+                {
+                    // Headless frames are long, so compare the chord with the mean of
+                    // the start and end headings: exact for a steady turn.
+                    Vector3 forward = body.forward + last.forward; forward.y = 0f;
+                    float angle = Vector3.Angle(moved, forward);
+                    slipSamples++;
+                    if (angle > 150f) slipBackwards++;
+                    else
+                    {
+                        if (angle > 15f) slipOver15++;
+                        if (angle > 30f) slipOver30++;
+                        slipWorst = Mathf.Max(slipWorst, angle);
+                        if (angle > 30f && slipLogged++ < 12)
+                            Debug.Log($"SMOKE trafficSlipSample {tier} {body.name} angle={angle:F0} speed={speed * 3.6f:F0}kmh changing={changing}");
+                    }
+                }
+            }
+            slipLast[body] = (position, body.forward);
+        }
+        foreach (var ai in Object.FindObjectsByType<AIVehicleController>(FindObjectsInactive.Exclude))
+            if (ai.isActiveAndEnabled) Sample(ai.transform, ai.GetComponent<Rigidbody>() != null && !ai.GetComponent<Rigidbody>().isKinematic ? "full-dynamic" : "full", ai.IsChangingLane);
+        foreach (var splineCar in Object.FindObjectsByType<SplineVehicle>(FindObjectsInactive.Exclude))
+            if (splineCar.isActiveAndEnabled) Sample(splineCar.transform, "spline", splineCar.IsChangingLane || splineCar.IsOvertaking);
+    }
+
+    /// <summary>The cinematic post-processing is on the driving camera at the tier the quality level asks for.</summary>
+    static bool LogCinematicLook()
+    {
+        var look = CinematicPostProcessing.Instance;
+        Camera cam = Camera.main;
+        var layer = cam != null ? cam.GetComponent<UnityEngine.Rendering.PostProcessing.PostProcessLayer>() : null;
+        bool wanted = SettingsManager.Instance == null || SettingsManager.Instance.Current.cinematicEffects;
+        bool ok = look != null && (look.ActiveTier == CinematicLook.Tier.Off ? !wanted || QualitySettings.GetQualityLevel() == 0 : look.IsActive && layer != null && layer.enabled);
+        Debug.Log($"SMOKE cinematicLook present={look != null} tier={look?.ActiveTier} active={look?.IsActive} camera={cam?.name} layer={layer != null} hdr={cam?.allowHDR} aa={layer?.antialiasingMode} quality={QualitySettings.GetQualityLevel()} passed={ok}");
+        return ok;
+    }
+
+    static bool LogTrafficSlip()
+    {
+        float share15 = slipSamples > 0 ? slipOver15 / (float)slipSamples : 0f;
+        float share30 = slipSamples > 0 ? slipOver30 / (float)slipSamples : 0f;
+        // A car's tyres let it travel a few degrees off its heading; past 15 degrees it
+        // is sliding, and that must be rare.
+        bool ok = slipSamples > 50 && share15 < .02f && slipBackwards == 0;
+        Debug.Log($"SMOKE trafficSlip samples={slipSamples} over15={slipOver15} ({share15:P1}) over30={slipOver30} ({share30:P1}) " +
+            $"backwards={slipBackwards} worst={slipWorst:F0} passed={ok}");
+        return ok;
+    }
+
     static bool CheckTraffic()
     {
         var pool = Object.FindAnyObjectByType<VehiclePool>();

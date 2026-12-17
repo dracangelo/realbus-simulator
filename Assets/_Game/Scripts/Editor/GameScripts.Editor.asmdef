@@ -3,7 +3,8 @@
   "rootNamespace": "",
   "references": [
     "GameScripts",
-    "Unity.TextMeshPro"
+    "Unity.TextMeshPro",
+    "Unity.Postprocessing.Runtime"
   ],
   "includePlatforms": [
     "Editor"

@@ -1010,6 +1010,8 @@ public class SceneBootstrap : MonoBehaviour
             new GameObject("Pavement Crowd").AddComponent<PavementCrowd>();
         if (FindAnyObjectByType<KerbsideParking>() == null)
             new GameObject("Kerbside Parking").AddComponent<KerbsideParking>();
+        if (FindAnyObjectByType<StopCrowd>() == null)
+            new GameObject("Stop Crowd").AddComponent<StopCrowd>();
     }
 
     void EnsurePoiVisualizer()
@@ -1362,6 +1364,9 @@ public class SceneBootstrap : MonoBehaviour
         var usableGraph = FindUsableRoadGraph(route);
         if (usableGraph == null)
             usableGraph = TryRebuildAlignedRoadGraph(route);
+        // No road data to rebuild from: an outdated graph still beats no traffic.
+        if (usableGraph == null)
+            usableGraph = FindUsableRoadGraph(route, allowOutdated: true);
 
         // Fix which side this graph's traffic keeps to before any vehicle is placed.
         if (usableGraph != null)
@@ -1487,7 +1492,7 @@ public class SceneBootstrap : MonoBehaviour
         AIRoadGraph.RebuildFromRoadGraph(target, source);
     }
 
-    AIRoadGraph FindUsableRoadGraph(BusRoute route = null)
+    AIRoadGraph FindUsableRoadGraph(BusRoute route = null, bool allowOutdated = false)
     {
         var graphs = FindObjectsByType<AIRoadGraph>(FindObjectsInactive.Exclude);
         if (graphs == null || graphs.Length == 0)
@@ -1506,7 +1511,8 @@ public class SceneBootstrap : MonoBehaviour
             {
                 // A depot yard's own lane circuit is private to that depot: binding
                 // it as the city graph would put all city traffic on a yard loop.
-                if (graphs[i] != null && graphs[i].NodeCount > 0 && !graphs[i].privateLaneCircuit)
+                if (graphs[i] != null && graphs[i].NodeCount > 0 && !graphs[i].privateLaneCircuit &&
+                    (allowOutdated || graphs[i].HasLinkLaneData))
                     return graphs[i];
             }
             return null;
@@ -1536,6 +1542,11 @@ public class SceneBootstrap : MonoBehaviour
             var graph = graphs[i];
             if (graph == null || graph.NodeCount == 0 || graph.privateLaneCircuit)
                 continue;
+            if (!allowOutdated && !graph.HasLinkLaneData)
+            {
+                Debug.Log($"SceneBootstrap: {graph.name} was baked without per-direction lanes; rebuilding it from the city's road data.");
+                continue;
+            }
 
             int nearest = graph.GetNearestNodeIndex(referenceWorld);
             if (!graph.IsValidNode(nearest))

@@ -344,6 +344,19 @@ MonoBehaviour:
   centerOfMassY: 1.3703624
   antiRollForce: 8000
   launchAssistAcceleration: 0.85
+  throttleRiseSeconds: 0.9
+  throttleFallSeconds: 0.25
+  brakeInitialPressure: 0.3
+  brakeInitialSeconds: 0.18
+  brakeFullPressureSeconds: 1.3
+  brakeReleaseSeconds: 0.35
+  idleCreepGrade: 0.035
+  idleCreepSpeedKmh: 5
+  doorBrake: 1
+  shiftTorqueDipSeconds: 0.45
+  shiftTorqueDipDepth: 0.55
+  engineBrakeCrankTorque: 160
+  maxSteerRateDegPerSec: 36
   engineData: {fileID: 11400000, guid: e62efad03e9902e418324690f55383b2, type: 2}
   transmissionData: {fileID: 11400000, guid: f3a5fb6e7040f5aaabbd3cb6c624f929, type: 2}
   modelRoot: {fileID: 7137867913738986915}
@@ -363,6 +376,8 @@ MonoBehaviour:
   - {fileID: 3810592028969365876}
   maxBrakeTorque: 36000
   retarderStrength: 10500
+  retarderFullEffectKmh: 35
+  retarderStage: 3
   releaseParkingBrakeOnThrottle: 1
   autoRetarderEngageGrade: -0.06
   autoRetarderMinSpeedKmh: 15
@@ -416,6 +431,8 @@ MonoBehaviour:
   passengerManager: {fileID: 0}
   passengerMassKg: 75
   passengerCenter: {x: 0, y: 2, z: 0}
+  trackedPassengerHeightOffset: 0.1
+  centerUpdateThreshold: 0.01
   testPassengerCount: 0
   emptyMassKg: 12000
 --- !u!114 &8635452648401058806
@@ -451,6 +468,7 @@ MonoBehaviour:
   wetMultiplier: 0.7
   perWheelSurfaceMultiplier: []
   perWheelRoadTypes: 
+  perWheelRoughnessOverride: []
 --- !u!114 &6726790680700229174
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -465,11 +483,25 @@ MonoBehaviour:
   m_EditorClassIdentifier: GameScripts::RoadSurfaceFrictionController
   busController: {fileID: 23221838620414020}
   surfaceDetector: {fileID: 8635452648401058806}
-  baseForwardStiffness: 1.5
-  baseSidewaysStiffness: 1.3
-  useWeatherSystemForNonRainConditions: 1
-  rainGripMultiplier: 0.7
-  lerpSpeed: 6
+  dryForwardGrip: 0.9
+  drySidewaysGrip: 0.82
+  wettingSeconds: 45
+  dryingSeconds: 300
+  waterDrainSeconds: 40
+  snowSettleSeconds: 150
+  snowMeltSeconds: 600
+  residueBuildSeconds: 1200
+  residueWashSeconds: 120
+  puddleDrag: 1
+  tyreWidth: 0.3
+  roadWeather:
+    wetness: 0
+    standingWater: 0
+    snowCover: 0
+    ice: 0
+    residue: 0
+  perWheelCondition: []
+  perWheelPuddle: []
 --- !u!114 &2612709367905014566
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -510,6 +542,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6f0b2d255d1d4db9bfb0f8ee3d3a83dd, type: 3}
   m_Name: 
   m_EditorClassIdentifier: GameScripts::FuelSystem
+  auxiliaryLoadFactor: 1
   busController: {fileID: 23221838620414020}
   passengerManager: {fileID: 0}
   freeDriveSession: {fileID: 0}
@@ -517,6 +550,7 @@ MonoBehaviour:
   motorwayBaseLPer100Km: 28
   motorwaySpeedThresholdKmh: 62
   optimalCruiseRpm: 1350
+  idlePerHour: 2.6
   dieselPricePerLitreKES: 180
   tankCapacityLitres: 300
   energyUnitLabel: L
@@ -571,6 +605,9 @@ MonoBehaviour:
   exhaust: {fileID: 0}
   roadDust: {fileID: 0}
   rainSpray: {fileID: 0}
+  headlampIntensity: 2.2
+  headlampRange: 60
+  headlampColor: {r: 1, g: 0.95, b: 0.86, a: 1}
 --- !u!1 &4707885802335249744
 GameObject:
   m_ObjectHideFlags: 0

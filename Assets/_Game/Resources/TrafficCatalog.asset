@@ -61,19 +61,19 @@ MonoBehaviour:
   - prefab: {fileID: 3287785181858671953, guid: 08cafba770caedec1a5276541e95cf6b, type: 3}
     vehicleType: 0
     displayName: Jeep2
-    lengthMeters: 4.5
+    lengthMeters: 3.9231098
     bounds:
-      m_Center: {x: 0, y: 0.95557994, z: 0}
-      m_Extent: {x: 1.2044016, y: 0.9555799, z: 2.25}
+      m_Center: {x: 0, y: 0.8330766, z: 0}
+      m_Extent: {x: 1.05, y: 0.8330766, z: 1.9615549}
     triangles: 4532
     weight: 1
   - prefab: {fileID: 8635331187090996124, guid: 3390de46e4b948033868a8c4ded23c0e, type: 3}
     vehicleType: 3
     displayName: MicroBus4
-    lengthMeters: 8.5
+    lengthMeters: 5.6355453
     bounds:
-      m_Center: {x: 0, y: 1.8147354, z: 0}
-      m_Extent: {x: 1.8853544, y: 1.8147354, z: 4.25}
+      m_Center: {x: 0, y: 1.2031792, z: 0}
+      m_Extent: {x: 1.25, y: 1.2031792, z: 2.8177726}
     triangles: 3737
     weight: 0.3
   - prefab: {fileID: 6209629544404527010, guid: 8275e7a5e8c5739af95ead1641c93b30, type: 3}
@@ -88,46 +88,46 @@ MonoBehaviour:
   - prefab: {fileID: 6014760344817114091, guid: 34648ef11001cde4cb7b68e465c9b8af, type: 3}
     vehicleType: 0
     displayName: SportCar2
-    lengthMeters: 4.5
+    lengthMeters: 4.196781
     bounds:
-      m_Center: {x: 0, y: 0.66019857, z: 0}
-      m_Extent: {x: 1.1258627, y: 0.66019857, z: 2.25}
+      m_Center: {x: 0, y: 0.6157131, z: 0}
+      m_Extent: {x: 1.05, y: 0.6157131, z: 2.0983906}
     triangles: 3468
     weight: 1
   - prefab: {fileID: 6280712729460203033, guid: d8791026285b5a028969a58a3eaefc68, type: 3}
     vehicleType: 0
     displayName: Land rover defender 001
-    lengthMeters: 4.5
+    lengthMeters: 2.4502995
     bounds:
-      m_Center: {x: 0, y: 0.93598765, z: 0}
-      m_Extent: {x: 1.0232927, y: 0.93598765, z: 2.25}
+      m_Center: {x: 0, y: 0.5096555, z: 0}
+      m_Extent: {x: 0.55719405, y: 0.5096555, z: 1.2251498}
     triangles: 50142
     weight: 0.17949025
   - prefab: {fileID: 9184490780545547105, guid: 0349f20e0f111fec0b7d43944ac42d5f, type: 3}
     vehicleType: 0
     displayName: dodge_HP
-    lengthMeters: 4.5
+    lengthMeters: 4.4844875
     bounds:
-      m_Center: {x: 0, y: 0.7832076, z: 0}
-      m_Extent: {x: 1.0536321, y: 0.7832076, z: 2.25}
+      m_Center: {x: 0, y: 0.7805077, z: 0}
+      m_Extent: {x: 1.0500001, y: 0.7805077, z: 2.2422438}
     triangles: 646834
     weight: 0.05
   - prefab: {fileID: 3903553086017376589, guid: f78ea3b1e0b561199b1595950c43b081, type: 3}
     vehicleType: 0
     displayName: toyota hilux 002
-    lengthMeters: 4.5
+    lengthMeters: 2.415032
     bounds:
-      m_Center: {x: 0, y: 0.8107136, z: 0}
-      m_Extent: {x: 0.96493405, y: 0.8107136, z: 2.25}
+      m_Center: {x: 0, y: 0.43508872, z: 0}
+      m_Extent: {x: 0.51785475, y: 0.43508872, z: 1.207516}
     triangles: 49912
     weight: 0.18031736
   - prefab: {fileID: 4559084994930897217, guid: 885939dc615a08668b55412470867a6a, type: 3}
     vehicleType: 0
     displayName: jeep grand cherokee 001
-    lengthMeters: 4.5
+    lengthMeters: 2.4448457
     bounds:
-      m_Center: {x: 0, y: 0.8279016, z: 0}
-      m_Extent: {x: 1.0108621, y: 0.8279016, z: 2.25}
+      m_Center: {x: 0, y: 0.44979817, z: 0}
+      m_Extent: {x: 0.5492004, y: 0.44979817, z: 1.2224228}
     triangles: 49886
     weight: 0.18041134
   - prefab: {fileID: 2416587294603377785, guid: 67544ce701eac6882b9b7b51db7f00c7, type: 3}

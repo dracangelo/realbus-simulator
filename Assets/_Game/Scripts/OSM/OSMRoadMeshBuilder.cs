@@ -444,7 +444,7 @@ public class OSMRoadMeshBuilder : MonoBehaviour
         }
 
         if (sidewalkRoad)
-            BuildSmallRoadSidewalks(points, width, way.id);
+            BuildSmallRoadSidewalks(points, width, way.id, FootwayWidthFor(way.GetRoadType()));
 
         // A gravel verge under the kerb, drawn before the boundary so the raised kerb
         // sits on top. This is the roadside dirt/gravel detail between the asphalt and
@@ -1177,9 +1177,26 @@ public class OSMRoadMeshBuilder : MonoBehaviour
             case "living_street":
             case "tertiary":
             case "road":
+            // Main roads carry the busiest pavements in the city, and that is where
+            // the crowd walks: they get a footway too, a wider one.
+            case "secondary":
+            case "primary":
+            case "trunk":
                 return true;
             default:
                 return false;
+        }
+    }
+
+    /// <summary>Paved footway width either side of the road: wider along the main roads.</summary>
+    float FootwayWidthFor(string roadType)
+    {
+        switch (roadType)
+        {
+            case "trunk":
+            case "primary": return Mathf.Max(smallRoadSidewalkWidth, 2.6f);
+            case "secondary": return Mathf.Max(smallRoadSidewalkWidth, 2.2f);
+            default: return smallRoadSidewalkWidth;
         }
     }
 
@@ -1188,6 +1205,9 @@ public class OSMRoadMeshBuilder : MonoBehaviour
         if (pavementMaterial != null) return pavementMaterial;
         if (runtimeSidewalkMaterial != null) return runtimeSidewalkMaterial;
 
+        // The cobbled paving built from the pedestrian downloads, when it is there.
+        runtimeSidewalkMaterial = Resources.Load<Material>("PedestriansGenerated/FootwayCobble");
+        if (runtimeSidewalkMaterial != null) return runtimeSidewalkMaterial;
         runtimeSidewalkMaterial = Resources.Load<Material>("RoadModulesGenerated/MainRoadSidewalk");
         if (runtimeSidewalkMaterial != null) return runtimeSidewalkMaterial;
 
@@ -1201,11 +1221,11 @@ public class OSMRoadMeshBuilder : MonoBehaviour
     /// sidewalk finish is applied to road-following meshes. Junction clearance
     /// keeps the strips from crossing the driveable opening.
     /// </summary>
-    void BuildSmallRoadSidewalks(List<Vector3> points, float roadWidth, long wayId)
+    void BuildSmallRoadSidewalks(List<Vector3> points, float roadWidth, long wayId, float footwayWidth)
     {
         if (points == null || points.Count < 2 || SurfaceIndex == null) return;
 
-        float width = Mathf.Max(0.5f, smallRoadSidewalkWidth);
+        float width = Mathf.Max(0.5f, footwayWidth);
         float centerOffset = roadWidth * 0.5f + Mathf.Max(0f, boundaryOffsetFromRoad) +
                              Mathf.Max(0.05f, smallRoadKerbWidth) * 0.5f + width * 0.5f;
         var combine = new List<CombineInstance>();

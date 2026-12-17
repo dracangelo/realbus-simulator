@@ -47,7 +47,7 @@ public class LocalizationTests
             "set.haptics", "set.haptics.desc",
             "set.quality", "set.quality.desc",
             "set.framerate", "set.framerate.desc",
-            "set.adaptive", "set.adaptive.desc",
+            "set.adaptive", "set.adaptive.desc", "set.cinematic", "set.cinematic.desc",
             "set.reducedMotion", "set.reducedMotion.desc",
             "set.language", "set.language.desc",
             "set.largeText", "set.largeText.desc",

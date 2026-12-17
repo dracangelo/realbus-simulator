@@ -260,6 +260,8 @@ public class Phase7MenuController : MonoBehaviour
             () => QualitySettings.names.Length > 0 ? QualitySettings.names[settings.Current.qualityLevel] : "Default", settings.CycleQuality);
         AddTransitSettingCard(pageDisplay.transform, "set.framerate", "set.framerate.desc",
             () => settings.Current.targetFrameRate + " FPS", settings.CycleFrameRate);
+        AddTransitSettingCard(pageDisplay.transform, "set.cinematic", "set.cinematic.desc",
+            () => OnOff(settings.Current.cinematicEffects), () => { settings.Current.cinematicEffects = !settings.Current.cinematicEffects; settings.SaveAndApply(); });
         AddTransitSettingCard(pageDisplay.transform, "set.adaptive", "set.adaptive.desc",
             () => OnOff(settings.Current.adaptivePerformance), () => { settings.Current.adaptivePerformance = !settings.Current.adaptivePerformance; settings.SaveAndApply(); });
         AddTransitSettingCard(pageDisplay.transform, "set.reducedMotion", "set.reducedMotion.desc",
@@ -528,6 +530,8 @@ public class Phase7MenuController : MonoBehaviour
         SettingsManager settings = SettingsManager.EnsureExists();
         AddTransitSettingCard(page.transform, "set.framerate", "set.framerate.desc",
             () => settings.Current.targetFrameRate + " FPS", settings.CycleFrameRate);
+        AddTransitSettingCard(page.transform, "set.cinematic", "set.cinematic.desc",
+            () => OnOff(settings.Current.cinematicEffects), () => { settings.Current.cinematicEffects = !settings.Current.cinematicEffects; settings.SaveAndApply(); });
         AddTransitSettingCard(page.transform, "set.adaptive", "set.adaptive.desc",
             () => OnOff(settings.Current.adaptivePerformance), () => { settings.Current.adaptivePerformance = !settings.Current.adaptivePerformance; settings.SaveAndApply(); });
         AddTransitSettingCard(page.transform, "set.drivingAssists", "set.drivingAssists.desc",

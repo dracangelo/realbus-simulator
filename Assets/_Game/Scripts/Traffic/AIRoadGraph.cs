@@ -115,6 +115,31 @@ public class AIRoadGraph : MonoBehaviour
     /// the player is standing at the depot. Every consumer that needs the city
     /// network should start here instead.
     /// </summary>
+    /// <summary>
+    /// True when the links carry their own lane counts. A graph baked into a scene
+    /// before lanes were stored per direction has none: every link then falls back
+    /// to the node's whole-road lane count on each side and reads as two-way, so a
+    /// street drawn with one lane a side is driven as if it had two, and the
+    /// asphalt rail drags every car in the outer lane sideways. Such a graph is
+    /// rebuilt from the city's road data instead of being reused.
+    /// </summary>
+    public bool HasLinkLaneData => LinkLaneDataComplete(nodes);
+
+    public static bool LinkLaneDataComplete(RoadNode[] graphNodes)
+    {
+        if (graphNodes == null) return false;
+        int links = 0, described = 0;
+        for (int i = 0; i < graphNodes.Length; i++)
+        {
+            var node = graphNodes[i];
+            if (node == null || node.nextNodeIndices == null || node.nextNodeIndices.Length == 0) continue;
+            links++;
+            if (node.outgoingLaneCounts != null && node.outgoingLaneCounts.Length == node.nextNodeIndices.Length)
+                described++;
+        }
+        return links > 0 && described >= links * .95f;
+    }
+
     public static AIRoadGraph FindCityGraph()
     {
         AIRoadGraph best = null;

@@ -268,8 +268,19 @@ public class SplineVehicle : MonoBehaviour
         Vector3 laneDir = frame.IsValid ? frame.Direction : segment;
         float laneLength = frame.IsValid ? frame.Length : 0f;
         float along = frame.IsValid ? frame.AlongOf(transform.position) : 1f;
-        float lookahead = Mathf.Clamp(speedKmh / 3.6f * 1.1f, 4f, 12f);
-        Vector3 target = laneA + laneDir * Mathf.Min(laneLength, along * laneLength + lookahead);
+        float lookahead = Mathf.Clamp(speedKmh / 3.6f * 1.1f, 4f, 12f) + vehicleLength * .5f;
+        // Near the junction the steering point carries on into the road this car
+        // will turn onto. Stopping it at the stop line is what spun waiting cars
+        // sideways towards their lane offset.
+        LaneFrame exitFrame = default;
+        bool aimOnExit = frame.IsValid && along * laneLength + lookahead > laneLength && roadGraph.IsValidNode(plannedNext);
+        if (aimOnExit)
+            exitFrame = TrafficLane.Frame(roadGraph, targetNodeIndex, plannedNext,
+                TrafficLane.ResolveExitLane(roadGraph, currentNodeIndex, targetNodeIndex, plannedNext, laneIndex));
+        aimOnExit &= exitFrame.IsValid;
+        Vector3 target = frame.IsValid
+            ? VehicleKinematics.PursuitPoint(frame, along * laneLength, lookahead, exitFrame)
+            : laneA + laneDir * Mathf.Min(laneLength, along * laneLength + lookahead);
         float targetY = frame.IsValid ? Mathf.Lerp(laneA.y, laneB.y, along) : nodeA.y;
         target.y = targetY;
 
@@ -284,7 +295,11 @@ public class SplineVehicle : MonoBehaviour
         // Same drawn-asphalt rail as the full tier: the graph can model a link the mesh
         // never paved, and a low-detail car must not be the one seen driving across it.
         transform.position = RailToDrawnAsphalt(transform.position, bodyHalfWidth, dt);
-        target -= right * Vector3.Dot(transform.position - laneA, right) * AIVehicleController.LaneCenteringGain;
+
+        // Centre on this link's lane while aiming along it; once the point is on the
+        // exit road the error against this link is just the turn itself.
+        if (!aimOnExit)
+            target -= right * Vector3.Dot(transform.position - laneA, right) * AIVehicleController.LaneCenteringGain;
         target.y = targetY;
 
         Vector3 to = laneB - transform.position;
@@ -358,7 +373,9 @@ public class SplineVehicle : MonoBehaviour
         speedKmh = Mathf.MoveTowards(speedKmh, frontLimited, rate * dt);
 
         float speedMs = speedKmh / 3.6f;
-        Vector3 nextPos = Vector3.MoveTowards(transform.position, target, speedMs * dt);
+        // A car travels the way it faces and only turns while it rolls.
+        Vector3 heading = VehicleKinematics.SteerHeading(transform.forward, dir, speedMs, vehicleLength, turnRate, dt);
+        Vector3 nextPos = transform.position + heading * (speedMs * dt);
         nextPos.y = Mathf.MoveTowards(transform.position.y, targetY, 6f * dt);
         transform.position = nextPos;
 
@@ -381,15 +398,16 @@ public class SplineVehicle : MonoBehaviour
 
         UpdateStuckRecovery(dt);
 
-        if (dir.sqrMagnitude > 0.001f)
+        if (heading.sqrMagnitude > 0.001f)
         {
-            Quaternion look = Quaternion.LookRotation(dir, Vector3.up);
-            transform.rotation = Quaternion.Slerp(transform.rotation, look, turnRate * dt);
+            transform.rotation = Quaternion.LookRotation(heading, Vector3.up);
             if (splineRb != null && splineRb.isKinematic)
                 splineRb.rotation = transform.rotation;
         }
 
-        if (dist <= 3.5f)
+        // A car that cuts the corner on its curve passes the end line without
+        // touching the lane point; crossing the line is arriving too.
+        if (dist <= 3.5f || (frame.IsValid && VehicleKinematics.PastEnd(frame, transform.position) > -.5f))
         {
             int prev = currentNodeIndex;
             int curr = targetNodeIndex;

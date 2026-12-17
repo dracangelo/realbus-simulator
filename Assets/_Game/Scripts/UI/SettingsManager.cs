@@ -27,6 +27,8 @@ public class RealBusSettings
     public bool drivingAssists = true;
     public bool adaptivePerformance = true;
     public bool reducedMotion;
+    // The cinematic grade, bloom and contact shadows (CinematicPostProcessing).
+    public bool cinematicEffects = true;
     // 60 is the default: a 45 fps cap on a 60 Hz display shows a repeated frame
     // every fourth one, which reads as a stutter even when the frame time is fine.
     [Range(30, 60)] public int targetFrameRate = 60;

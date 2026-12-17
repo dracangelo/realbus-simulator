@@ -204,6 +204,13 @@ public class AIVehicleController : MonoBehaviour
     public MatatuBehaviour matatu;
     /// <summary>Indicator: -1 left, 1 right, 0 none. Read by the traffic lamps.</summary>
     public int TurnSignal { get; private set; }
+    float crashedUntil = -1f;
+    bool bodyConfigured;
+    /// <summary>
+    /// True for a few seconds after a real knock: the driver stops, puts the hazards
+    /// on and lets the body settle instead of driving straight back to its line.
+    /// </summary>
+    public bool IsCrashed => Time.time < crashedUntil;
     /// <summary>Hazard lamps (a matatu stopped at the kerb).</summary>
     public bool Hazards { get; private set; }
     float signalHoldTimer;
@@ -532,6 +539,7 @@ public class AIVehicleController : MonoBehaviour
     {
         if (roadGraph == null || !roadGraph.IsValidNode(currentNodeIndex))
             return;
+        if (!bodyConfigured && rb != null && !rb.isKinematic) ConfigureBody();
 
         if (!roadGraph.IsValidNode(targetNodeIndex) || targetNodeIndex == currentNodeIndex)
             targetNodeIndex = roadGraph.GetRandomNextNode(currentNodeIndex, previousNodeIndex);
@@ -617,7 +625,7 @@ public class AIVehicleController : MonoBehaviour
         // case and never while a deliberate lane change is in progress; the
         // normal compliance correction below handles everything smaller.
         float laneWidth = roadGraph.GetLaneWidth(currentNodeIndex, targetNodeIndex);
-        if (!IsChangingLane && junctionTurnGraceTimer <= 0f && LateralLaneError > Mathf.Max(3.2f, laneWidth * 1.35f))
+        if (!IsChangingLane && !IsCrashed && junctionTurnGraceTimer <= 0f && LateralLaneError > Mathf.Max(3.2f, laneWidth * 1.35f))
         {
             Vector3 corrected = current - right * lateralError;
             corrected.y = current.y;
@@ -632,12 +640,24 @@ public class AIVehicleController : MonoBehaviour
 
         float speedMs = currentSpeedKmh / 3.6f;
         float lookahead = Mathf.Clamp(speedMs * 1.1f, 4f, 12f) + vehicleLength * .75f;
-        Vector3 aim = laneA + laneDir * Mathf.Min(laneLength, along * laneLength + lookahead);
+        // Near the junction the steering point carries on into the planned exit road,
+        // so the car turns on a curve rather than homing in on the stop line.
+        LaneFrame exitFrame = default;
+        bool aimOnExit = frame.IsValid && along * laneLength + lookahead > laneLength &&
+            roadGraph.IsValidNode(plannedNextNodeIndex);
+        if (aimOnExit)
+            exitFrame = TrafficLane.Frame(roadGraph, targetNodeIndex, plannedNextNodeIndex,
+                TrafficLane.ResolveExitLane(roadGraph, currentNodeIndex, targetNodeIndex, plannedNextNodeIndex, laneIndex));
+        aimOnExit &= exitFrame.IsValid;
+        Vector3 aim = frame.IsValid
+            ? VehicleKinematics.PursuitPoint(frame, along * laneLength, lookahead, exitFrame)
+            : laneA + laneDir * Mathf.Min(laneLength, along * laneLength + lookahead);
 
         // Pure-pursuit correction: shift the aim point across the lane by the current
         // lateral error, so a body nudged off its line (a collision, or a lane count
         // that changes at a junction) steers back instead of running parallel to it.
-        aim -= right * lateralError * LaneCenteringGain;
+        // Once the point is on the exit road, the error against this link is the turn.
+        if (!aimOnExit) aim -= right * lateralError * LaneCenteringGain;
 
         Vector3 travelDir = aim - current;
         travelDir.y = 0f;
@@ -647,6 +667,7 @@ public class AIVehicleController : MonoBehaviour
         float desiredSpeed = ResolveDesiredSpeedKmh();
         float safeSpeed = ApplyTrafficAndFollowingRules(desiredSpeed);
         safeSpeed = ApplyLaunchReaction(safeSpeed);
+        if (IsCrashed) safeSpeed = 0f;
         MoveVehicle(travelDir, safeSpeed);
         UpdateHorn();
 
@@ -668,7 +689,8 @@ public class AIVehicleController : MonoBehaviour
 
         // The link ends at its lane point, not at the bare node: a vehicle offset to its
         // own lane never gets within a couple of metres of the node itself.
-        if (Vector3.Distance(current, laneB) <= Mathf.Max(2.5f, stopDistance))
+        if (Vector3.Distance(current, laneB) <= Mathf.Max(2.5f, stopDistance) ||
+            (frame.IsValid && VehicleKinematics.PastEnd(frame, transform.position) > -.5f))
             AdvanceToNextNode();
     }
 
@@ -1074,7 +1096,7 @@ public class AIVehicleController : MonoBehaviour
 
     void UpdateSignals()
     {
-        Hazards = KerbStop == KerbStopPhase.Holding;
+        Hazards = KerbStop == KerbStopPhase.Holding || IsCrashed;
         int signal;
         if (KerbStop == KerbStopPhase.PullingOut && kerbPullOutTimer > 0f)
             signal = laneShift > 0f ? -1 : 1;
@@ -1279,6 +1301,7 @@ public class AIVehicleController : MonoBehaviour
         kerbPullOutTimer = 0f;
         TurnSignal = 0;
         Hazards = false;
+        crashedUntil = -1f;
         signalHoldTimer = 0f;
     }
 
@@ -1381,6 +1404,30 @@ public class AIVehicleController : MonoBehaviour
     }
 
     /// <summary>Impatient drivers stuck behind the player's bus lean on the horn.</summary>
+    /// <summary>
+    /// Gives the body the weight of the vehicle it is. Done the first time it is
+    /// simulated, after the spawner has written the class and the measured size.
+    /// </summary>
+    void ConfigureBody()
+    {
+        bodyConfigured = true;
+        rb.mass = VehicleKinematics.MassFor(vehicleType, vehicleLength, vehicleWidth);
+        rb.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+        rb.angularDamping = .5f;
+    }
+
+    void OnCollisionEnter(Collision collision)
+    {
+        if (rb == null || rb.isKinematic || !enabled) return;
+        float deltaV = VehicleKinematics.ImpactDeltaV(collision.impulse, rb.mass);
+        if (deltaV < VehicleKinematics.CrashDeltaV) return;
+        // A harder knock keeps the driver shaken for longer.
+        float seconds = Mathf.Lerp(3f, 9f, Mathf.InverseLerp(VehicleKinematics.CrashDeltaV, 7f, deltaV));
+        crashedUntil = Mathf.Max(crashedUntil, Time.time + seconds);
+        bool byPlayer = collision.rigidbody != null && collision.rigidbody.GetComponent<BusController>() != null;
+        if (byPlayer) TryHonk(angry: true);
+    }
+
     void UpdateHorn()
     {
         hornCooldown = Mathf.Max(0f, hornCooldown - Time.fixedDeltaTime);
@@ -1566,18 +1613,6 @@ public class AIVehicleController : MonoBehaviour
                     (targetSpeedKmh <= 0.5f && currentSpeedKmh <= 1f);
         float accel = targetMs >= currentMs ? EffectiveMaxAccel : maxBrake;
         float newMs = Mathf.MoveTowards(currentMs, targetMs, accel * Time.fixedDeltaTime);
-        // Resolve motion against the selected lane each step; never accumulate a
-        // transform-space drift while a lane change is easing.
-        Vector3 velocity = forwardDir * newMs;
-        // While a committed lane change is still easing, give the body a small
-        // lateral component towards the new line. Pure pursuit alone converges,
-        // but this keeps a widened 4.3 m lane change decisive instead of making
-        // the car look like it is drifting across the road.
-        if (Mathf.Abs(laneShift) > .02f && forwardDir.sqrMagnitude > .0001f)
-        {
-            Vector3 side = Vector3.Cross(Vector3.up, forwardDir).normalized;
-            velocity += side * Mathf.Clamp(-laneShift * .9f, -1.6f, 1.6f);
-        }
         Vector3 current = transform.position;
         float targetY = current.y;
         if (roadGraph != null && roadGraph.IsValidNode(currentNodeIndex) && roadGraph.IsValidNode(targetNodeIndex))
@@ -1594,64 +1629,52 @@ public class AIVehicleController : MonoBehaviour
             }
         }
 
-        if (rb != null && rb.isKinematic)
+        float dt = Mathf.Max(Time.fixedDeltaTime, .0001f);
+        if (rb == null || rb.isKinematic)
         {
-            Vector3 nextPos = current + velocity * Time.fixedDeltaTime;
-            nextPos.y = Mathf.MoveTowards(current.y, targetY, 6f * Time.fixedDeltaTime);
-            rb.MovePosition(nextPos);
-            transform.position = nextPos;
-
-            if (forwardDir.sqrMagnitude > 0.001f)
-            {
-                Quaternion look = Quaternion.LookRotation(forwardDir, Vector3.up);
-                Quaternion rot = Quaternion.Slerp(transform.rotation, look, turnRate * Time.fixedDeltaTime);
-                rb.MoveRotation(rot);
-                transform.rotation = rot;
-            }
-        }
-        else if (rb == null)
-        {
-            Vector3 nextPos = current + velocity * Time.fixedDeltaTime;
-            nextPos.y = Mathf.MoveTowards(current.y, targetY, 6f * Time.fixedDeltaTime);
-            transform.position = nextPos;
-
-            if (forwardDir.sqrMagnitude > 0.001f)
-            {
-                Quaternion look = Quaternion.LookRotation(forwardDir, Vector3.up);
-                transform.rotation = Quaternion.Slerp(transform.rotation, look, turnRate * Time.fixedDeltaTime);
-            }
+            // A car travels the way it faces and only turns while it rolls; lane
+            // changes and corners come from steering towards the pursuit point.
+            Vector3 heading = VehicleKinematics.SteerHeading(transform.forward, forwardDir, newMs,
+                vehicleLength, turnRate, dt);
+            Vector3 nextPos = current + heading * (newMs * dt);
+            nextPos.y = Mathf.MoveTowards(current.y, targetY, 6f * dt);
+            Quaternion rot = Quaternion.LookRotation(heading, Vector3.up);
+            if (rb != null) { rb.MovePosition(nextPos); rb.MoveRotation(rot); }
+            transform.SetPositionAndRotation(nextPos, rot);
         }
         else
         {
-            // Dynamic near-field bodies follow the same lane target using bounded
-            // accelerations. Keeping the speed controller separate from the rigidbody
-            // velocity lets contacts and collision impulses affect the car naturally.
-            float dt = Mathf.Max(Time.fixedDeltaTime, .0001f);
-            Vector3 side = Vector3.Cross(Vector3.up, forwardDir).normalized;
-            float targetForwardSpeed = newMs;
-            float actualForwardSpeed = Vector3.Dot(rb.linearVelocity, forwardDir);
-            float forwardAcceleration = Mathf.Clamp((targetForwardSpeed - actualForwardSpeed) / dt,
+            // Near the bus the body is a real rigidbody with a real mass. The engine
+            // and brakes act along the body; the tyres resist sliding sideways up to
+            // their grip, so a hard knock can still shove the car, and the steering
+            // turns it no faster than its speed and turning circle allow.
+            bool crashed = IsCrashed;
+            Vector3 bodyForward = transform.forward; bodyForward.y = 0f;
+            bodyForward = bodyForward.sqrMagnitude > 1e-4f ? bodyForward.normalized : forwardDir;
+            Vector3 bodySide = Vector3.Cross(Vector3.up, bodyForward);
+            Vector3 velocity = rb.linearVelocity;
+            float forwardSpeed = Vector3.Dot(velocity, bodyForward);
+            float sideSpeed = Vector3.Dot(velocity, bodySide);
+
+            float targetForward = crashed ? 0f : newMs;
+            float forwardAcceleration = Mathf.Clamp((targetForward - forwardSpeed) / dt,
                 -Mathf.Max(0f, maxBrake), Mathf.Max(0f, EffectiveMaxAccel));
-
-            float targetLateralSpeed = Vector3.Dot(velocity, side);
-            float actualLateralSpeed = Vector3.Dot(rb.linearVelocity, side);
-            float lateralAccelerationLimit = Mathf.Max(3f, Mathf.Max(maxAccel, maxBrake) * .5f);
-            float lateralAcceleration = Mathf.Clamp((targetLateralSpeed - actualLateralSpeed) / dt,
-                -lateralAccelerationLimit, lateralAccelerationLimit);
-
-            float verticalAcceleration = (targetY - current.y) * 4f - rb.linearVelocity.y * 2f;
+            float lateralAcceleration = Mathf.Clamp(-sideSpeed / dt,
+                -VehicleKinematics.LateralGrip, VehicleKinematics.LateralGrip);
+            float verticalAcceleration = (targetY - current.y) * 4f - velocity.y * 2f;
             verticalAcceleration = Mathf.Clamp(verticalAcceleration, -6f, 6f);
-            rb.AddForce(forwardDir * forwardAcceleration + side * lateralAcceleration +
+            rb.AddForce(bodyForward * forwardAcceleration + bodySide * lateralAcceleration +
                 Vector3.up * verticalAcceleration, ForceMode.Acceleration);
 
-            if (forwardDir.sqrMagnitude > 0.001f)
+            float targetYawRate = 0f;
+            if (!crashed && forwardDir.sqrMagnitude > 0.001f)
             {
-                Quaternion look = Quaternion.LookRotation(forwardDir, Vector3.up);
-                float yawError = Mathf.DeltaAngle(rb.rotation.eulerAngles.y, look.eulerAngles.y) * Mathf.Deg2Rad;
-                float targetYawRate = Mathf.Clamp(yawError * Mathf.Max(.1f, turnRate), -1.8f, 1.8f);
-                float yawAcceleration = Mathf.Clamp((targetYawRate - rb.angularVelocity.y) / dt, -8f, 8f);
-                rb.AddTorque(Vector3.up * yawAcceleration, ForceMode.Acceleration);
+                float yawError = Vector3.SignedAngle(bodyForward, forwardDir, Vector3.up) * Mathf.Deg2Rad;
+                float limit = VehicleKinematics.MaxYawRate(forwardSpeed, vehicleLength);
+                targetYawRate = Mathf.Clamp(yawError * Mathf.Max(.1f, turnRate), -limit, limit);
             }
+            float yawAcceleration = Mathf.Clamp((targetYawRate - rb.angularVelocity.y) / dt, -8f, 8f);
+            rb.AddTorque(Vector3.up * yawAcceleration, ForceMode.Acceleration);
         }
 
         float measuredSpeedMs = rb != null && !rb.isKinematic

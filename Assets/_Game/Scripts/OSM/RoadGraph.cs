@@ -243,19 +243,15 @@ public class RoadGraph
 
             var  roadType = ParseRoadType(elem.tags);
             float speed   = ParseSpeedLimit(elem.tags, roadType);
-            bool oneWay   = IsOneWay(elem.tags, roadType);
-            int totalLanes = ParseLaneCount(elem.tags, roadType, oneWay);
-            float laneWidth = ParseLaneWidth(elem.tags, totalLanes, roadType);
-            // Each directed link carries the lane count of its own direction. Using
-            // half the total for both directions was only right on a symmetric road:
-            // a 3-lane way has 1 lane forward and 2 backward, and the extra lane made
-            // the two flows overlap on the backward half.
-            int forwardLanes = ParseForwardLaneCount(elem.tags, totalLanes, oneWay);
-            int backwardLanes = oneWay ? totalLanes : Mathf.Max(1, totalLanes - forwardLanes);
-            // A two-way way tagged as a single lane has nowhere to put two
-            // carriageways, so its traffic stays centred rather than being pushed
-            // half a lane off the asphalt.
-            bool sharedLane = !oneWay && totalLanes <= 1;
+            // Each directed link carries the lane count of its own direction: a 3-lane
+            // way has 1 lane forward and 2 backward. See LanesOf.
+            var lanes = LanesOf(elem.tags);
+            bool oneWay = lanes.oneWay;
+            int totalLanes = lanes.total;
+            float laneWidth = lanes.laneWidth;
+            int forwardLanes = lanes.forward;
+            int backwardLanes = lanes.backward;
+            bool sharedLane = lanes.sharedLane;
 
             int prev = -1;
             for (int pointIndex = 0; pointIndex < elem.geometry.Count; pointIndex++)
@@ -295,12 +291,13 @@ public class RoadGraph
 
             var roadType = ParseRoadType(way.tags);
             float speed = ParseSpeedLimit(way.tags, roadType);
-            bool oneWay = IsOneWay(way.tags, roadType);
-            int totalLanes = ParseLaneCount(way.tags, roadType, oneWay);
-            float laneWidth = ParseLaneWidth(way.tags, totalLanes, roadType);
-            int forwardLanes = ParseForwardLaneCount(way.tags, totalLanes, oneWay);
-            int backwardLanes = oneWay ? totalLanes : Mathf.Max(1, totalLanes - forwardLanes);
-            bool sharedLane = !oneWay && totalLanes <= 1;
+            var lanes = LanesOf(way.tags);
+            bool oneWay = lanes.oneWay;
+            int totalLanes = lanes.total;
+            float laneWidth = lanes.laneWidth;
+            int forwardLanes = lanes.forward;
+            int backwardLanes = lanes.backward;
+            bool sharedLane = lanes.sharedLane;
 
             int prev = -1;
             for (int pointIndex = 0; pointIndex < way.nodeRefs.Count; pointIndex++)
@@ -474,68 +471,47 @@ public class RoadGraph
         };
     }
 
-    static bool IsOneWay(Dictionary<string, string> tags, RoadType type)
+    /// <summary>How one OSM way's lanes are laid out, for the traffic graph.</summary>
+    public struct WayLanes
     {
-        if (tags == null) return false;
-        if (tags.TryGetValue("oneway", out var ow))
-            return ow == "yes" || ow == "1" || ow == "true" || ow == "-1";
-        // Motorways and trunk roads are implicitly one-way per carriageway in OSM.
-        return type == RoadType.Motorway || (tags.TryGetValue("junction", out var junction) && junction == "roundabout");
-    }
-
-    static int ParseLaneCount(Dictionary<string, string> tags, RoadType type, bool oneWay)
-    {
-        if (tags != null)
-        {
-            if (tags.TryGetValue("lanes", out string raw) && int.TryParse(raw, out int lanes))
-                return Mathf.Clamp(lanes, 1, 8);
-
-            int forward = 0;
-            int backward = 0;
-            bool hasForward = tags.TryGetValue("lanes:forward", out var fwdRaw) && int.TryParse(fwdRaw, out forward);
-            bool hasBackward = tags.TryGetValue("lanes:backward", out var bwdRaw) && int.TryParse(bwdRaw, out backward);
-            if (hasForward || hasBackward)
-            {
-                int total = Mathf.Max(0, forward) + Mathf.Max(0, backward);
-                if (total > 0)
-                    return Mathf.Clamp(total, 1, 8);
-            }
-        }
-
-        return type switch
-        {
-            RoadType.Motorway or RoadType.Trunk => oneWay ? 2 : 4,
-            RoadType.Primary or RoadType.Secondary => 2,
-            RoadType.Service => 1,
-            _ => 2
-        };
+        public bool oneWay, sharedLane;
+        public int total, forward, backward;
+        public float laneWidth;
     }
 
     /// <summary>
-    /// Lanes available in the way's authored direction. Mirrors OSMWay so the road
-    /// mesh's markings and the traffic graph place the same number of lanes on the
-    /// same side of the centre line.
+    /// The lane layout of one way, read through <see cref="OSMWay"/>: the same rules
+    /// the road mesh is drawn with, so the graph can never put a lane where no
+    /// asphalt was drawn. The graph used to keep its own copy of these rules, and the
+    /// copies drifted: a primary road drawn with two lanes a side had one in the
+    /// graph, and a lane line off the drawn road is pulled back by the asphalt rail
+    /// every frame, which is what made traffic slide sideways.
+    ///
+    /// One deliberate difference: a roundabout is one-way here. The mesh needs no
+    /// direction for it (a one-way ribbon and a two-way one of the same lane count
+    /// are drawn the same width), but traffic must never go both ways round.
     /// </summary>
-    static int ParseForwardLaneCount(Dictionary<string, string> tags, int totalLanes, bool oneWay)
+    public static WayLanes LanesOf(Dictionary<string, string> tags)
     {
-        if (oneWay) return Mathf.Max(1, totalLanes);
-        if (tags != null && tags.TryGetValue("lanes:forward", out var raw) && int.TryParse(raw, out int forward))
-            return Mathf.Clamp(forward, 1, Mathf.Max(1, totalLanes));
-        return Mathf.Max(1, totalLanes / 2);
-    }
+        var way = new OSMWay { tags = tags ?? new Dictionary<string, string>() };
+        bool oneWay = way.IsOneWay();
+        if (!oneWay && !way.tags.ContainsKey("oneway") &&
+            way.tags.TryGetValue("junction", out var junction) && junction == "roundabout")
+            oneWay = true;
 
-    static float ParseLaneWidth(Dictionary<string, string> tags, int lanes, RoadType type)
-    {
-        float laneWidth;
-        if (tags != null && tags.TryGetValue("width", out string raw) &&
-            float.TryParse(raw.ToLowerInvariant().Replace("m", "").Trim(), System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out float width))
-            laneWidth = Mathf.Clamp(width / Mathf.Max(1, lanes), 2.6f, 4.2f);
-        else
-            laneWidth = type is RoadType.Motorway or RoadType.Trunk ? 3.6f : type is RoadType.Primary or RoadType.Secondary ? 3.3f : 3.1f;
-
-        // Keep graph lane spacing equal to the asphalt the road builder draws.
-        return RoadWidthPolicy.Fit(laneWidth);
+        int total = way.GetLaneCount();
+        var lanes = new WayLanes
+        {
+            oneWay = oneWay,
+            total = total,
+            laneWidth = way.GetLaneWidthMeters(),
+            // A two-way way tagged as a single lane has nowhere to put two
+            // carriageways, so its traffic stays centred on it.
+            sharedLane = !oneWay && total <= 1,
+        };
+        lanes.forward = oneWay ? total : Mathf.Max(1, way.GetForwardLaneCount());
+        lanes.backward = oneWay ? total : Mathf.Max(1, way.GetBackwardLaneCount());
+        return lanes;
     }
 
     // ── Private: A* helpers ────────────────────────────────────────────

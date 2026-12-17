@@ -31,6 +31,38 @@ public static class TrafficModelRules
     }
 
     /// <summary>
+    /// Widest a class of road vehicle is in metres, mirrors folded. Real lanes are
+    /// three to three and a half metres, and the pool widens every lane to fit its
+    /// widest model, so one stubby van scaled up to bus length (3.8 m wide) used to
+    /// push every lane in the city past the drawn tarmac, where the kerb rail then
+    /// shoved each car sideways, frame after frame.
+    /// </summary>
+    public static float MaxWidthMeters(AIVehicleController.VehicleType type)
+    {
+        switch (type)
+        {
+            case AIVehicleController.VehicleType.Motorcycle: return .9f;
+            case AIVehicleController.VehicleType.Truck:      return 2.5f;
+            case AIVehicleController.VehicleType.Bus:        return 2.5f;
+            case AIVehicleController.VehicleType.Emergency:  return 2.3f;
+            default:                                         return 2.1f;
+        }
+    }
+
+    /// <summary>
+    /// Uniform scale that brings a model of <paramref name="size"/> to its class
+    /// length, unless that would make it wider than its class allows: then the
+    /// width decides, and the model keeps its own proportions at a shorter length
+    /// (a van-shaped "microbus" becomes a matatu, not a three-metre-wide bus).
+    /// </summary>
+    public static float NormalisingScale(Vector3 size, AIVehicleController.VehicleType type)
+    {
+        float length = Mathf.Max(.01f, LengthOf(size));
+        float width = Mathf.Max(.01f, Mathf.Min(Mathf.Abs(size.x), Mathf.Abs(size.z)));
+        return Mathf.Min(TargetLengthMeters(type) / length, MaxWidthMeters(type) / width);
+    }
+
+    /// <summary>
     /// False for a download that is a car but cannot drive as one: an exploded
     /// assembly view has its panels floating apart, and a rusted or wrecked shell
     /// reads as a breakdown, not as moving traffic. These are matched on the file

@@ -18,7 +18,7 @@ using Object = UnityEngine.Object;
 /// tool reads the extracted sources under <c>Assets/unity models/traffic</c> and
 /// <c>Assets/unity models/cars</c>,
 /// strips what must not reach a running scene (cameras, lights, audio, colliders,
-/// rigidbodies), turns the model onto +Z, scales it to its class length, drops it
+/// rigidbodies), turns the model onto +Z, scales it to its class length (or its class width, if that is reached first), drops it
 /// onto the road, converts its materials for the active render pipeline, and saves
 /// one prefab per model with its measured bounds and triangle cost.
 ///
@@ -197,9 +197,7 @@ public static class TrafficModelImporter
                 bounds = BoundsOf(renderers);
             }
 
-            float targetLength = TrafficModelRules.TargetLengthMeters(type);
-            float currentLength = Mathf.Max(.01f, TrafficModelRules.LengthOf(bounds.size));
-            visual.transform.localScale *= targetLength / currentLength;
+            visual.transform.localScale *= TrafficModelRules.NormalisingScale(bounds.size, type);
             bounds = BoundsOf(renderers);
 
             // Sit on the road, centred on the pivot, so the pool's lane maths and the
