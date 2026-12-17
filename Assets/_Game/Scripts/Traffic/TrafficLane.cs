@@ -203,8 +203,10 @@ public static class TrafficLane
             return fast;
         }
 
-        int laneIndex = roll * lanes / 100;
-        return Mathf.Clamp(laneIndex, 0, lanes - 1);
+        // Counted from the kerb, so the same driver keeps the same place across
+        // one-way and two-way links, whose lane indices run in opposite orders.
+        int rank = Mathf.Clamp(roll * lanes / 100, 0, lanes - 1);
+        return Mathf.Clamp(cruise - rank * KerbwardStep(graph, fromNode, toNode), 0, lanes - 1);
     }
 
     /// <summary>
@@ -346,8 +348,10 @@ public static class TrafficLane
         // A one-way carriageway spans both sides of the OSM line, so its lanes are
         // centred on it. A two-way direction owns one half only, so every lane sits
         // on the driving side of the centre line.
+        // A separated dual-carriageway half is shifted off the opposing one (see
+        // AIRoadGraph.GetLaneBias); the bias is zero everywhere else.
         if (graph.IsOneWay(fromNode, toNode))
-            return (laneIndex - (lanes - 1) * .5f) * width;
+            return graph.GetLaneBias(fromNode, toNode) + (laneIndex - (lanes - 1) * .5f) * width;
 
         return SideSign(graph.DrivesOnLeft) * (laneIndex + .5f) * width;
     }
@@ -402,12 +406,12 @@ public static class TrafficLane
         Vector3 a = graph.GetNodePosition(fromNode);
         Vector3 b = graph.GetNodePosition(toNode);
         float half = graph.GetRoadHalfWidth(fromNode, toNode);
-        Vector3 nearest = RoadSpawnResolver.ProjectOnSegment(position, a, b);
+        Vector3 nearest = RoadSpawnResolver.ProjectOnSegment(position, a, b) + BandShift(graph, fromNode, toNode, a, b);
 
         if (graph.IsValidNode(nextNode) && nextNode != fromNode && nextNode != toNode)
         {
             Vector3 c = graph.GetNodePosition(nextNode);
-            Vector3 onExit = RoadSpawnResolver.ProjectOnSegment(position, b, c);
+            Vector3 onExit = RoadSpawnResolver.ProjectOnSegment(position, b, c) + BandShift(graph, toNode, nextNode, b, c);
             if ((position - onExit).sqrMagnitude < (position - nearest).sqrMagnitude)
             {
                 nearest = onExit;
@@ -438,6 +442,17 @@ public static class TrafficLane
         Vector3 kerb = KerbDirection(travel, drivesOnLeft);
         if (kerb.sqrMagnitude < .5f) return false;
         return Vector3.Dot(lateralFromCentreline, kerb) >= -0.5f;
+    }
+
+    /// <summary>World offset of a link's lane band from its centreline (zero unless separated).</summary>
+    static Vector3 BandShift(AIRoadGraph graph, int fromNode, int toNode, Vector3 a, Vector3 b)
+    {
+        float bias = graph.GetLaneBias(fromNode, toNode);
+        if (Mathf.Abs(bias) < .001f) return Vector3.zero;
+        Vector3 travel = b - a;
+        travel.y = 0f;
+        if (travel.sqrMagnitude < .0001f) return Vector3.zero;
+        return Vector3.Cross(Vector3.up, travel.normalized) * bias;
     }
 
     /// <summary>

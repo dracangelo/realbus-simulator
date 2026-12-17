@@ -513,14 +513,220 @@ public class AIRoadGraph : MonoBehaviour
         return centered * width;
     }
 
+    /// <summary>
+    /// Lanes traffic may use on this directed link. Normally the OSM count; fewer
+    /// where this carriageway is drawn overlapping the opposing one and cannot fit
+    /// all its lanes on its own side (see <see cref="GetLaneBias"/>).
+    /// </summary>
     public int GetLaneCount(int fromNode, int toNode)
     {
         if (!IsValidNode(fromNode)) return 1;
         RoadNode node = nodes[fromNode];
-        for (int i = 0; node.nextNodeIndices != null && i < node.nextNodeIndices.Length; i++)
-            if (node.nextNodeIndices[i] == toNode && node.outgoingLaneCounts != null && i < node.outgoingLaneCounts.Length)
-                return Mathf.Max(1, node.outgoingLaneCounts[i]);
-        return Mathf.Max(1, node.laneCount);
+        int link = FindLinkIndex(node, toNode);
+        if (link < 0 || node.outgoingLaneCounts == null || link >= node.outgoingLaneCounts.Length)
+            return Mathf.Max(1, node.laneCount);
+        int drawn = Mathf.Max(1, node.outgoingLaneCounts[link]);
+        EnsureCarriagewaySeparation();
+        int[] fit = separatedLanes != null ? separatedLanes[fromNode] : null;
+        return fit != null && link < fit.Length && fit[link] > 0 ? Mathf.Min(drawn, fit[link]) : drawn;
+    }
+
+    /// <summary>
+    /// Sideways shift of this link's lane band from its OSM centreline, in metres,
+    /// positive to the right of travel. Zero except on a one-way carriageway drawn
+    /// so close to the opposing carriageway that their lanes would overlap.
+    /// </summary>
+    public float GetLaneBias(int fromNode, int toNode)
+    {
+        if (!IsValidNode(fromNode)) return 0f;
+        int link = FindLinkIndex(nodes[fromNode], toNode);
+        if (link < 0) return 0f;
+        EnsureCarriagewaySeparation();
+        float[] bias = separatedBias != null ? separatedBias[fromNode] : null;
+        return bias != null && link < bias.Length ? bias[link] : 0f;
+    }
+
+    // ── Opposing carriageways drawn too close together ───────────────────────
+    //
+    // OSM maps a dual carriageway as two one-way ways, one per carriageway. In a
+    // dense city centre the two lines are often only a few metres apart, while each
+    // carriageway's lanes are laid out centred on its own line at full lane width.
+    // Both bands then cover the same strip of tarmac and cars heading opposite ways
+    // drive through each other. That is what made traffic look like it used every
+    // side of the road. Each such link gets its lanes moved onto its own side of
+    // the gap between the two lines (fewer lanes if they do not fit), exactly how
+    // a single two-way road keeps each direction on its own half.
+
+    RoadNode[] separatedFor;
+    float separatedFloor = -1f;
+    bool separatedLeft;
+    float[][] separatedBias;
+    int[][] separatedLanes;
+
+    int separatedCount;
+
+    /// <summary>Links this graph shifted or narrowed off an opposing carriageway.</summary>
+    public int SeparatedLinkCount
+    {
+        get { EnsureCarriagewaySeparation(); return separatedCount; }
+    }
+
+    void EnsureCarriagewaySeparation()
+    {
+        if (separatedFor == nodes && separatedLeft == drivesOnLeft &&
+            Mathf.Approximately(separatedFloor, MinimumLaneWidth))
+            return;
+        separatedFor = nodes;
+        separatedLeft = drivesOnLeft;
+        separatedFloor = MinimumLaneWidth;
+        separatedBias = null;
+        separatedLanes = null;
+        separatedCount = 0;
+        if (nodes == null || nodes.Length == 0 || privateLaneCircuit) return;
+        BuildCarriagewaySeparation();
+    }
+
+    int DrawnLaneCount(RoadNode node, int link)
+    {
+        return node.outgoingLaneCounts != null && link < node.outgoingLaneCounts.Length
+            ? Mathf.Max(1, node.outgoingLaneCounts[link]) : Mathf.Max(1, node.laneCount);
+    }
+
+    bool LinkIsOneWay(RoadNode node, int link)
+    {
+        return node.outgoingOneWays != null && link < node.outgoingOneWays.Length && node.outgoingOneWays[link];
+    }
+
+    void BuildCarriagewaySeparation()
+    {
+        const float cell = 24f;
+        const float maxSearch = 16f;
+        var links = new List<(int from, int link)>();
+        var grid = new Dictionary<long, List<int>>();
+        for (int i = 0; i < nodes.Length; i++)
+        {
+            RoadNode node = nodes[i];
+            if (node == null || node.point == null || node.nextNodeIndices == null) continue;
+            for (int k = 0; k < node.nextNodeIndices.Length; k++)
+            {
+                int to = node.nextNodeIndices[k];
+                if (!IsValidNode(to) || nodes[to].point == null || !LinkIsOneWay(node, k)) continue;
+                Vector3 a = node.point.position, b = nodes[to].point.position;
+                int id = links.Count;
+                links.Add((i, k));
+                int x0 = Mathf.FloorToInt(Mathf.Min(a.x, b.x) / cell), x1 = Mathf.FloorToInt(Mathf.Max(a.x, b.x) / cell);
+                int z0 = Mathf.FloorToInt(Mathf.Min(a.z, b.z) / cell), z1 = Mathf.FloorToInt(Mathf.Max(a.z, b.z) / cell);
+                for (int x = x0; x <= x1; x++)
+                for (int z = z0; z <= z1; z++)
+                {
+                    long key = ((long)x << 32) ^ (uint)z;
+                    if (!grid.TryGetValue(key, out var list)) grid[key] = list = new List<int>(4);
+                    list.Add(id);
+                }
+            }
+        }
+        if (links.Count == 0) return;
+
+        float offside = drivesOnLeft ? 1f : -1f;
+        var seen = new HashSet<int>();
+        for (int id = 0; id < links.Count; id++)
+        {
+            var (from, link) = links[id];
+            RoadNode node = nodes[from];
+            int to = node.nextNodeIndices[link];
+            Vector3 a = node.point.position, b = nodes[to].point.position;
+            Vector3 dir = b - a; dir.y = 0f;
+            float length = dir.magnitude;
+            if (length < 2f) continue;
+            dir /= length;
+            Vector3 right = Vector3.Cross(Vector3.up, dir);
+            float width = GetLaneWidth(from, to);
+            int drawn = DrawnLaneCount(node, link);
+            float half = drawn * width * .5f;
+
+            // The tightest point along the link decides: carriageways often converge.
+            float tightest = float.MaxValue, otherHalf = 0f;
+            for (int s = 1; s <= 3; s++)
+            {
+                Vector3 p = a + dir * (length * s * .25f);
+                int cx = Mathf.FloorToInt(p.x / cell), cz = Mathf.FloorToInt(p.z / cell);
+                seen.Clear();
+                for (int x = cx - 1; x <= cx + 1; x++)
+                for (int z = cz - 1; z <= cz + 1; z++)
+                {
+                    if (!grid.TryGetValue(((long)x << 32) ^ (uint)z, out var list)) continue;
+                    foreach (int other in list)
+                    {
+                        if (other == id || !seen.Add(other)) continue;
+                        var (oFrom, oLink) = links[other];
+                        RoadNode oNode = nodes[oFrom];
+                        int oTo = oNode.nextNodeIndices[oLink];
+                        // The same two nodes the other way round is one street, not a
+                        // second carriageway: OSM draws a dual carriageway as two ways
+                        // on their own nodes.
+                        if (oFrom == to && oTo == from) continue;
+                        Vector3 c = oNode.point.position, d = nodes[oTo].point.position;
+                        Vector3 oDir = d - c; oDir.y = 0f;
+                        float oLength = oDir.magnitude;
+                        if (oLength < 2f) continue;
+                        oDir /= oLength;
+                        if (Vector3.Dot(dir, oDir) > -.85f) continue;
+                        Vector3 flat = p - c; flat.y = 0f;
+                        float t = Vector3.Dot(flat, oDir) / oLength;
+                        if (t < 0f || t > 1f) continue;
+                        Vector3 across = c + oDir * (t * oLength) - p; across.y = 0f;
+                        float gap = Vector3.Dot(across, right) * offside;
+                        // Only the carriageway on the offside is the opposing one; a
+                        // line on the kerb side is some other road.
+                        if (gap < -.05f || gap > maxSearch) continue;
+                        if (gap < tightest)
+                        {
+                            tightest = gap;
+                            otherHalf = DrawnLaneCount(oNode, oLink) * GetLaneWidth(oFrom, oTo) * .5f;
+                        }
+                    }
+                }
+            }
+            if (tightest == float.MaxValue) continue;
+
+            if (!OpposingCarriagewayFit(Mathf.Max(0f, tightest), half, otherHalf, width, drawn,
+                    out float centre, out int lanes))
+                continue;
+            separatedBias ??= new float[nodes.Length][];
+            separatedLanes ??= new int[nodes.Length][];
+            int slots = node.nextNodeIndices.Length;
+            separatedBias[from] ??= new float[slots];
+            separatedLanes[from] ??= new int[slots];
+            separatedBias[from][link] = centre * offside;
+            separatedLanes[from][link] = lanes;
+            separatedCount++;
+        }
+    }
+
+    /// <summary>
+    /// Where a one-way carriageway's lanes go when the opposing carriageway's line is
+    /// <paramref name="gap"/> metres away on the offside. The gap is shared in
+    /// proportion to each carriageway's drawn half-width; this one's lanes run from
+    /// its share of the gap back toward its own kerb, and as many lanes as fit on its
+    /// own drawn ribbon are kept (a lane may overhang it by up to 0.3 m). <paramref name="centre"/> is the lane band's centre,
+    /// measured from this link's centreline toward the offside. Returns false when the
+    /// two carriageways do not overlap and nothing needs moving.
+    /// </summary>
+    public static bool OpposingCarriagewayFit(float gap, float half, float otherHalf, float laneWidth,
+        int drawnLanes, out float centre, out int lanes)
+    {
+        centre = 0f;
+        lanes = Mathf.Max(1, drawnLanes);
+        if (half <= 0f || laneWidth <= 0f || gap >= half + otherHalf - .05f) return false;
+        float edge = gap * half / Mathf.Max(.01f, half + Mathf.Max(0f, otherHalf));
+        float room = edge + half;
+        lanes = Mathf.Clamp(Mathf.FloorToInt(room / laneWidth + .3f), 1, Mathf.Max(1, drawnLanes));
+        float band = lanes * laneWidth;
+        // Hug the gap edge whenever the lanes fit: the outer lane may then reach a
+        // little past this line's own drawn edge, which is still tarmac a car fits
+        // on. Only a single lane with no room for it is centred in what room there is.
+        centre = band <= room + .3f ? edge - band * .5f : (edge - half) * .5f;
+        return true;
     }
 
     /// <summary>
@@ -626,6 +832,7 @@ public class AIRoadGraph : MonoBehaviour
         int ownLanes = GetLaneCount(fromNode, toNode);
         if (IsSharedLane(fromNode, toNode))
             return laneWidth * .5f;
+        // A separated carriageway's band is centred on GetLaneBias, not the line.
         if (IsOneWay(fromNode, toNode))
             return ownLanes * laneWidth * .5f;
 

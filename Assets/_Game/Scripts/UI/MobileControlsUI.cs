@@ -25,8 +25,12 @@ public class MobileControlsUI : MonoBehaviour
     public float tiltSensitivity = 2f;
     [Range(0.25f, 1.5f)] public float steeringSensitivity = 1f;
     [Range(0f, 0.3f)] public float steeringDeadZone = 0.06f;
-    [Range(0.2f, 1f)] public float buttonSteeringScale = 0.5f;
+    [Tooltip("Seconds a held steer button takes to wind the wheel from centre to full lock (at 100% sensitivity).")]
+    [Range(0.15f, 1.5f)] public float buttonSteerRampSeconds = 0.5f;
+    [Tooltip("Seconds the wheel takes to return to centre from full lock once the button is released.")]
+    [Range(0.1f, 1f)] public float buttonSteerCentreSeconds = 0.3f;
     bool accelerating, braking, left, right;
+    float buttonSteer;
 
     void Start()
     {
@@ -34,8 +38,11 @@ public class MobileControlsUI : MonoBehaviour
         ApplyCinematicLayout();
         SetupHoldButton(accelerateButton, () => accelerating = true, () => accelerating = false);
         SetupHoldButton(brakeButton, () => braking = true, () => braking = false);
-        SetupHoldButton(steerLeftButton, () => left = true, () => left = false);
-        SetupHoldButton(steerRightButton, () => right = true, () => right = false);
+        // A thumb rolls while it holds a button. Releasing on PointerExit dropped the
+        // steering every time it slid off the edge; PointerUp still reaches the
+        // pressed button wherever the finger lifts, so the exit release is not needed.
+        SetupHoldButton(steerLeftButton, () => left = true, () => left = false, releaseOnExit: false);
+        SetupHoldButton(steerRightButton, () => right = true, () => right = false, releaseOnExit: false);
         if (shiftUpButton != null) shiftUpButton.onClick.AddListener(SelectDriveOrShiftUp);
         if (shiftDownButton != null) shiftDownButton.onClick.AddListener(ShiftDownOrSelectReverse);
         // Every secondary button goes through the same hub as the dashboard and keys.
@@ -264,8 +271,9 @@ public class MobileControlsUI : MonoBehaviour
             RebindBusController();
             if (busController == null) return;
         }
-        float steering = (right ? 1f : 0f) - (left ? 1f : 0f);
-        if (controlScheme == ControlScheme.Buttons) steering *= buttonSteeringScale;
+        float steering = 0f;
+        buttonSteer = StepButtonSteering(buttonSteer, left, right, Time.unscaledDeltaTime,
+            buttonSteerRampSeconds / Mathf.Clamp(steeringSensitivity, 0.25f, 1.5f), buttonSteerCentreSeconds);
         if (controlScheme == ControlScheme.SteeringWheel) steering = steeringWheel != null ? steeringWheel.Value : 0f;
         if (controlScheme == ControlScheme.Tilt)
         {
@@ -274,7 +282,11 @@ public class MobileControlsUI : MonoBehaviour
                 Screen.orientation == ScreenOrientation.LandscapeRight ? gravity.y : gravity.x;
             steering = Mathf.Clamp(axis * tiltSensitivity, -1f, 1f);
         }
-        steering = ApplySteeringCurve(steering, steeringDeadZone, steeringSensitivity);
+        // Buttons are already shaped by their ramp: a tap is a small correction and
+        // a hold reaches full lock. The analogue curve is for the wheel and tilt.
+        steering = controlScheme == ControlScheme.Buttons
+            ? buttonSteer
+            : ApplySteeringCurve(steering, steeringDeadZone, steeringSensitivity);
         busController.SetMobileInput(accelerating ? 1f : 0f, braking ? 1f : 0f, steering);
         UpdateControlLamps();
     }
@@ -376,6 +388,22 @@ public class MobileControlsUI : MonoBehaviour
         editor.ApplyProfile(settings.touchControlScale, settings.leftHandedControls);
     }
 
+    /// <summary>
+    /// Steering from the two touch buttons. Holding one winds the wheel toward full
+    /// lock over <paramref name="rampSeconds"/>; releasing it, or pressing the other
+    /// way, brings it back through centre over <paramref name="centreSeconds"/>.
+    /// The buttons used to send a fixed half lock, which the analogue curve cut to
+    /// about 43%, so a held button never asked for enough lock to take a corner.
+    /// </summary>
+    public static float StepButtonSteering(float current, bool left, bool right, float deltaTime,
+        float rampSeconds, float centreSeconds)
+    {
+        float target = (right ? 1f : 0f) - (left ? 1f : 0f);
+        bool returning = Mathf.Approximately(target, 0f) || current * target < 0f;
+        float seconds = Mathf.Max(0.05f, returning ? centreSeconds : rampSeconds);
+        return Mathf.MoveTowards(Mathf.Clamp(current, -1f, 1f), target, Mathf.Max(0f, deltaTime) / seconds);
+    }
+
     public static float ApplySteeringCurve(float value, float deadZone, float sensitivity)
     {
         float magnitude = Mathf.Abs(value);
@@ -406,6 +434,7 @@ public class MobileControlsUI : MonoBehaviour
     void ResetInput()
     {
         accelerating = braking = left = right = false;
+        buttonSteer = 0f;
         if (steeringWheel != null) steeringWheel.ResetInput();
         if (busController != null) busController.SetMobileInput(0f, 0f, 0f);
     }
@@ -413,13 +442,13 @@ public class MobileControlsUI : MonoBehaviour
     void OnApplicationFocus(bool focused) { if (!focused) ResetInput(); }
     void OnApplicationPause(bool paused) { if (paused) ResetInput(); }
 
-    void SetupHoldButton(Button button, System.Action press, System.Action release)
+    void SetupHoldButton(Button button, System.Action press, System.Action release, bool releaseOnExit = true)
     {
         if (button == null) return;
         var trigger = button.GetComponent<EventTrigger>() ?? button.gameObject.AddComponent<EventTrigger>();
         AddEvent(trigger, EventTriggerType.PointerDown, press);
         AddEvent(trigger, EventTriggerType.PointerUp, release);
-        AddEvent(trigger, EventTriggerType.PointerExit, release);
+        if (releaseOnExit) AddEvent(trigger, EventTriggerType.PointerExit, release);
     }
     void AddEvent(EventTrigger trigger, EventTriggerType type, System.Action action)
     {

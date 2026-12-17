@@ -1108,6 +1108,39 @@ public static class GameplaySmokeCheck
             $"skipMargin={skipMargin} skipOffLane={skipOffLane} " +
             $"countryLeft={(country != null && country.DrivesOnLeft)} passed={sidesOk}");
 
+        // The side audit above skips any car more than 0.8 m off its lane, which is
+        // exactly a car on the wrong side, and cannot see two opposing carriageways
+        // drawn on top of each other. This asks the plain question instead: is the
+        // body inside a lane that belongs to traffic going the other way?
+        int opposingSamples = 0, inOpposing = 0;
+        var auditGraph = pool.roadGraph;
+        if (auditGraph != null)
+        {
+            void AuditOpposing(string tier, int from, int to, Transform root, bool changing)
+            {
+                if (changing || root == null || !auditGraph.IsValidNode(from) || !auditGraph.IsValidNode(to)) return;
+                Vector3 a = auditGraph.GetNodePosition(from), b = auditGraph.GetNodePosition(to);
+                Vector3 own = b - a; own.y = 0f;
+                float ownLength = own.magnitude;
+                if (ownLength < 1f) return;
+                float ownAlong = Vector3.Dot(root.position - a, own / ownLength);
+                if (ownAlong < 10f || ownLength - ownAlong < 10f) return; // junction mouth
+                opposingSamples++;
+                if (!InOpposingLane(auditGraph, root.position, root.forward, out string where)) return;
+                inOpposing++;
+                Debug.Log($"SMOKE inOpposingLane {tier} {root.name} own={from}->{to} {where}");
+            }
+            foreach (var ai in Object.FindObjectsByType<AIVehicleController>(FindObjectsInactive.Exclude))
+                if (ai.isActiveAndEnabled)
+                    AuditOpposing("full", ai.currentNodeIndex, ai.targetNodeIndex, ai.transform, ai.IsChangingLane);
+            foreach (var splineCar in Object.FindObjectsByType<SplineVehicle>(FindObjectsInactive.Exclude))
+                if (splineCar.isActiveAndEnabled)
+                    AuditOpposing("spline", splineCar.currentNodeIndex, splineCar.targetNodeIndex, splineCar.transform,
+                        splineCar.IsOvertaking || splineCar.IsChangingLane);
+        }
+        Debug.Log($"SMOKE trafficOpposing samples={opposingSamples} inOpposingLane={inOpposing} " +
+            $"separatedLinks={(auditGraph != null ? auditGraph.SeparatedLinkCount : 0)}");
+
         bool trafficOk = laneOk && texturedOk && variedOk && liveriesOk && sidesOk;
         bool trafficActive = densityEnabled > 0 && fullAi + spline > 0;
         trafficOk &= trafficActive;
@@ -1130,6 +1163,52 @@ public static class GameplaySmokeCheck
             $"laneSamples={laneSamples} steadySamples={steadySamples} offLane={offLane} worstLaneDeviation={worstDeviation:F2} " +
             $"worstSteadyLaneDeviation={worstSteady:F2} worst={worstVehicle} passed={trafficOk}");
         return trafficOk;
+    }
+
+    /// <summary>
+    /// True when <paramref name="position"/> lies inside a lane band of some link whose
+    /// direction opposes <paramref name="heading"/>, away from that link's junction
+    /// ends. Brute force over the graph: an audit, not a runtime query.
+    /// </summary>
+    static bool InOpposingLane(AIRoadGraph graph, Vector3 position, Vector3 heading, out string where)
+    {
+        where = string.Empty;
+        heading.y = 0f;
+        if (heading.sqrMagnitude < .01f || graph.nodes == null) return false;
+        heading.Normalize();
+        for (int from = 0; from < graph.nodes.Length; from++)
+        {
+            var node = graph.nodes[from];
+            if (node == null || node.point == null || node.nextNodeIndices == null) continue;
+            Vector3 a = node.point.position;
+            if ((a - position).sqrMagnitude > 400f * 400f) continue;
+            foreach (int to in node.nextNodeIndices)
+            {
+                // A shared single-lane street keeps both directions in the middle by design.
+                if (!graph.IsValidNode(to) || graph.IsSharedLane(from, to)) continue;
+                Vector3 b = graph.GetNodePosition(to);
+                Vector3 dir = b - a; dir.y = 0f;
+                float length = dir.magnitude;
+                if (length < 12f) continue;
+                dir /= length;
+                if (Vector3.Dot(dir, heading) > -.7f) continue;
+                Vector3 flat = position - a; flat.y = 0f;
+                float along = Vector3.Dot(flat, dir);
+                if (along < 6f || length - along < 6f) continue;
+                float lateral = Vector3.Dot(flat, Vector3.Cross(Vector3.up, dir));
+                float width = graph.GetLaneWidth(from, to);
+                int lanes = graph.GetLaneCount(from, to);
+                for (int lane = 0; lane < lanes; lane++)
+                {
+                    float offset = graph.GetLaneOffset(from, to, lane);
+                    if (Mathf.Abs(lateral - offset) >= width * .5f - .3f) continue;
+                    where = $"opposing={from}->{to} lane={lane}/{lanes} lateral={lateral:F2} laneCentre={offset:F2} " +
+                        $"oneWay={graph.IsOneWay(from, to)} shared={graph.IsSharedLane(from, to)}";
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /// <summary>

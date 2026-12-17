@@ -905,13 +905,19 @@ public class BusController : MonoBehaviour
         }
     }
 
+    /// <summary>Lateral acceleration, m/s², the speed-sensitive steering limit allows.</summary>
+    public const float MaxSteeringLateralAccel = 3f;
+
     public static float SafeSteeringLimit(float parkingAngle, float axleDistance, float speedKmh)
     {
-        // Limit commanded lateral acceleration to about 0.2 g. Retain the full
-        // parking angle at walking speed instead of allowing 30-degree turns
-        // at urban traffic speeds, which can overturn a tall bus.
+        // Limit commanded lateral acceleration to about 0.3 g, what a city bus
+        // driver uses through a junction. Retain the full parking angle at walking
+        // speed instead of allowing 30-degree turns at urban traffic speeds, which
+        // can overturn a tall bus. The old 0.2 g left a 15 m turning circle at
+        // 20 km/h, wider than the junctions the routes take.
         float speed = Mathf.Abs(speedKmh) / 3.6f;
-        float dynamicLimit = Mathf.Atan(2f * Mathf.Max(1f, axleDistance) / Mathf.Max(1f, speed * speed)) * Mathf.Rad2Deg;
+        float dynamicLimit = Mathf.Atan(MaxSteeringLateralAccel * Mathf.Max(1f, axleDistance) /
+            Mathf.Max(1f, speed * speed)) * Mathf.Rad2Deg;
         return Mathf.Min(Mathf.Abs(parkingAngle), dynamicLimit);
     }
 

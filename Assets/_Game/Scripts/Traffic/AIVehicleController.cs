@@ -1205,6 +1205,10 @@ public class AIVehicleController : MonoBehaviour
         if (roadGraph != null && roadGraph.IsValidNode(curr) && roadGraph.IsValidNode(next))
         {
             laneIndex = TrafficLane.ResolveExitLane(roadGraph, prev, curr, next, oldLane);
+            // Re-choose the preference for the new link. A lane index means a different
+            // place on a one-way link than on a two-way one, so carrying the old index
+            // over sent a kerb-lane driver to the fast lane after every such turn.
+            preferredLaneIndex = -1;
             preferredLaneIndex = GetEffectivePreferredLane(roadGraph.GetLaneCount(curr, next));
         }
 
