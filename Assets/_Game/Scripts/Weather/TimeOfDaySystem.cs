@@ -1,7 +1,17 @@
+using System;
 using UnityEngine;
 
 public class TimeOfDaySystem : MonoBehaviour
 {
+    /// <summary>Which calendar day the sun is computed for.</summary>
+    public enum CalendarSource
+    {
+        /// <summary>Today's real date, so a city looks the way it does outside right now.</summary>
+        Today,
+        /// <summary>A chosen month and day, to drive a December evening in Hamburg in July.</summary>
+        FixedDate
+    }
+
     public static TimeOfDaySystem Instance { get; private set; }
 
     [Header("References")]
@@ -20,7 +30,17 @@ public class TimeOfDaySystem : MonoBehaviour
     [Tooltip("Legacy 1 game minute = N real seconds rate. Only used when dayLengthRealMinutes is 0.")]
     public float secondsPerGameMinute = 60f;
 
-    [Header("Sun")]
+    [Header("Real Sun")]
+    [Tooltip("Put the sun where it really is for the active city: its own sunrise, sunset, noon height and direction for the calendar date, on the city's local clock. Without an active city the fallback sun below is used.")]
+    public bool useRealSun = true;
+    public CalendarSource calendar = CalendarSource.Today;
+    [Tooltip("Month for a fixed calendar date.")]
+    [Range(1, 12)] public int fixedMonth = 6;
+    [Tooltip("Day of the month for a fixed calendar date; clamped to the month's length.")]
+    [Range(1, 31)] public int fixedDay = 21;
+
+    [Header("Fallback Sun")]
+    [Tooltip("Used when the real sun is off or there is no city to place it over.")]
     public float sunriseMinutes = 360f;
     public float sunsetMinutes = 1080f;
     [Tooltip("Sun elevation at solar noon, in degrees above the horizon.")]
@@ -71,6 +91,52 @@ public class TimeOfDaySystem : MonoBehaviour
     /// <summary>Compass bearing of the sun in degrees, sweeping east to west across the day.</summary>
     public float SunAzimuthDegrees { get; private set; }
 
+    /// <summary>True when the sun follows a real place and date rather than the fallback arc.</summary>
+    public bool RealSunActive { get; private set; }
+    /// <summary>Sunrise on the local clock, in minutes: the real one when the real sun is active.</summary>
+    public float SunriseMinutes => RealSunActive ? _realSunrise : sunriseMinutes;
+    /// <summary>Sunset on the local clock, in minutes: the real one when the real sun is active.</summary>
+    public float SunsetMinutes => RealSunActive ? _realSunset : sunsetMinutes;
+    /// <summary>Today's sun for the active place (valid when <see cref="RealSunActive"/>).</summary>
+    public SolarCalculator.Day SunDay => _sunDay;
+    /// <summary>Local UTC offset for the calendar date, daylight saving included.</summary>
+    public double UtcOffsetHours => _utcOffsetHours;
+    /// <summary>The place the real sun is computed for, or null.</summary>
+    public string SunPlaceName => _hasLocation ? _placeName : null;
+
+    /// <summary>
+    /// The world's calendar day. It starts at today's date (or the fixed date) and
+    /// turns over each time the world clock passes midnight, so a long session sees
+    /// the days lengthen or shorten.
+    /// </summary>
+    public DateTime CalendarDate
+    {
+        get
+        {
+            if (!_calendarReady) ResetCalendar();
+            return _calendarDate;
+        }
+    }
+
+    /// <summary>The world's date: the running clock's when there is one, else today's.</summary>
+    public static DateTime CurrentDate() => Instance != null ? Instance.CalendarDate : DateTime.Now.Date;
+
+    bool _calendarReady;
+    DateTime _calendarDate;
+    bool _hasLocation;
+    bool _manualLocation;
+    double _latitude;
+    double _longitude;
+    CityTimeZone.Zone _zone;
+    string _placeName;
+    CityDefinition _boundCity;
+    bool _dayValid;
+    DateTime _dayDate;
+    SolarCalculator.Day _sunDay;
+    double _utcOffsetHours;
+    float _realSunrise = 360f;
+    float _realSunset = 1080f;
+
     void Awake()
     {
         if (Instance != null && Instance != this) { Destroy(gameObject); return; }
@@ -97,6 +163,7 @@ public class TimeOfDaySystem : MonoBehaviour
 
     void Update()
     {
+        float before = currentTimeMinutes;
         if (followScheduleManager && ScheduleManager.Instance != null)
         {
             currentTimeMinutes = ScheduleManager.Instance.currentTimeMinutes;
@@ -107,7 +174,119 @@ public class TimeOfDaySystem : MonoBehaviour
                 currentTimeMinutes, Time.deltaTime, dayLengthRealMinutes, secondsPerGameMinute);
         }
 
+        if (CrossedMidnight(before, currentTimeMinutes)) AdvanceCalendarDays(1);
         ApplyTimeOfDayImmediate();
+    }
+
+    /// <summary>
+    /// True when a clock step went forward through midnight: the reading fell by more
+    /// than half a day. A schedule clock that is set back an hour is not a new day.
+    /// </summary>
+    public static bool CrossedMidnight(float beforeMinutes, float afterMinutes)
+        => Mathf.Repeat(afterMinutes, 1440f) < Mathf.Repeat(beforeMinutes, 1440f) - 720f;
+
+    // ── Calendar and place ───────────────────────────────────────────
+
+    /// <summary>Restarts the calendar from today's date or the fixed date.</summary>
+    public void ResetCalendar()
+    {
+        DateTime today = DateTime.Now.Date;
+        _calendarDate = calendar == CalendarSource.FixedDate
+            ? FixedDateIn(today.Year, fixedMonth, fixedDay)
+            : today;
+        _calendarReady = true;
+        _dayValid = false;
+    }
+
+    /// <summary>A month and day in a year, with the day clamped to the month (31 February is the 28th or 29th).</summary>
+    public static DateTime FixedDateIn(int year, int month, int day)
+    {
+        int m = Mathf.Clamp(month, 1, 12);
+        return new DateTime(year, m, Mathf.Clamp(day, 1, DateTime.DaysInMonth(year, m)));
+    }
+
+    /// <summary>Sets the world's calendar day and recomputes the sun for it.</summary>
+    public void SetCalendarDate(DateTime date, bool applyImmediately = true)
+    {
+        _calendarDate = date.Date;
+        _calendarReady = true;
+        _dayValid = false;
+        if (applyImmediately) ApplyTimeOfDayImmediate();
+    }
+
+    public void AdvanceCalendarDays(int days)
+        => SetCalendarDate(CalendarDate.AddDays(days), applyImmediately: false);
+
+    /// <summary>
+    /// Places the sun over a location explicitly, instead of over the active city.
+    /// For scenes with no city, tools and tests.
+    /// </summary>
+    public void SetLocation(string placeName, double latitude, double longitude, CityTimeZone.Zone zone, bool applyImmediately = true)
+    {
+        _placeName = placeName;
+        _latitude = latitude;
+        _longitude = longitude;
+        _zone = zone;
+        _hasLocation = true;
+        _manualLocation = true;
+        _boundCity = null;
+        _dayValid = false;
+        if (applyImmediately) ApplyTimeOfDayImmediate();
+    }
+
+    /// <summary>Forgets an explicit location; the active city (if any) takes over again.</summary>
+    public void ClearLocation()
+    {
+        _manualLocation = false;
+        _hasLocation = false;
+        _boundCity = null;
+        _dayValid = false;
+    }
+
+    /// <summary>Follows the active city, re-placing the sun when the player changes city.</summary>
+    void RefreshLocationFromCity()
+    {
+        if (_manualLocation) return;
+        CityDefinition city = CityManager.Instance != null ? CityManager.Instance.activeCity : null;
+        if (city == _boundCity) return;
+
+        _boundCity = city;
+        _dayValid = false;
+        if (city == null)
+        {
+            _hasLocation = false;
+            return;
+        }
+
+        string countryCode = RoadSpawnResolver.ResolveCountry()?.countryCode;
+        _placeName = city.cityName;
+        _latitude = city.centreLat;
+        _longitude = city.centreLon;
+        _zone = CityTimeZone.Resolve(city.cityName, countryCode, city.centreLon);
+        _hasLocation = true;
+    }
+
+    /// <summary>
+    /// Real sun for the clock reading: today's sunrise and sunset (recomputed once a
+    /// day), and the sun's actual elevation and bearing for this minute.
+    /// </summary>
+    void ApplyRealSun(float wrappedMinutes)
+    {
+        DateTime date = CalendarDate;
+        if (!_dayValid || _dayDate != date)
+        {
+            _utcOffsetHours = _zone.OffsetOn(date);
+            _sunDay = SolarCalculator.DayFor(_latitude, _longitude, date, _utcOffsetHours);
+            _realSunrise = Mathf.Clamp((float)_sunDay.sunriseMinutes, 0f, 1440f);
+            _realSunset = Mathf.Clamp((float)_sunDay.sunsetMinutes, _realSunrise, 1440f);
+            _dayDate = date;
+            _dayValid = true;
+        }
+
+        SolarCalculator.Position sun = SolarCalculator.PositionAtLocal(
+            _latitude, _longitude, date, wrappedMinutes, _utcOffsetHours);
+        SunElevationDegrees = (float)sun.elevation;
+        SunAzimuthDegrees = (float)sun.azimuth;
     }
 
     /// <summary>
@@ -146,6 +325,21 @@ public class TimeOfDaySystem : MonoBehaviour
         return Mathf.Repeat(currentMinutes + Mathf.Max(0f, realSeconds) / rate, 1440f);
     }
 
+    /// <summary>
+    /// World-clock minutes that pass per real minute: 12 for the default two-hour
+    /// day, 1 when the sky follows the (real-time) mission timetable, 0 when the
+    /// clock is pinned. Lets a briefing say when along a route the sky will turn.
+    /// </summary>
+    public float WorldMinutesPerRealMinute
+    {
+        get
+        {
+            if (followScheduleManager && ScheduleManager.Instance != null) return 1f;
+            if (!advanceTimeAutomatically) return 0f;
+            return 60f / SecondsPerGameMinuteFor(dayLengthRealMinutes, secondsPerGameMinute);
+        }
+    }
+
     /// <summary>Pins the world clock to an hour and updates the sky immediately.</summary>
     public void SetTimeOfDay(float minutes, bool applyImmediately = true)
     {
@@ -159,12 +353,12 @@ public class TimeOfDaySystem : MonoBehaviour
 
     public float GetSunIntensityMultiplier()
     {
-        return sunIntensityByDayPhase != null ? Mathf.Max(0f, sunIntensityByDayPhase.Evaluate(RealismRules.Daylight(currentTimeMinutes, sunriseMinutes, sunsetMinutes))) : 1f;
+        return sunIntensityByDayPhase != null ? Mathf.Max(0f, sunIntensityByDayPhase.Evaluate(RealismRules.Daylight(currentTimeMinutes, SunriseMinutes, SunsetMinutes))) : 1f;
     }
 
     public float GetAmbientIntensityMultiplier()
     {
-        return ambientIntensityByDayPhase != null ? Mathf.Max(0f, ambientIntensityByDayPhase.Evaluate(RealismRules.Daylight(currentTimeMinutes, sunriseMinutes, sunsetMinutes))) : 1f;
+        return ambientIntensityByDayPhase != null ? Mathf.Max(0f, ambientIntensityByDayPhase.Evaluate(RealismRules.Daylight(currentTimeMinutes, SunriseMinutes, SunsetMinutes))) : 1f;
     }
 
     public float GetShadowStrength()
@@ -182,7 +376,7 @@ public class TimeOfDaySystem : MonoBehaviour
     /// with the sky and fog so a time of day cannot mean two different brightnesses.
     /// </summary>
     public float GetDaylightFactor()
-        => RealismRules.Daylight(currentTimeMinutes, sunriseMinutes, sunsetMinutes);
+        => RealismRules.Daylight(currentTimeMinutes, SunriseMinutes, SunsetMinutes);
 
     /// <summary>
     /// How warm the sunlight is at the current sun height. Weather sets the colour
@@ -254,21 +448,32 @@ public class TimeOfDaySystem : MonoBehaviour
     void ApplyTimeOfDayImmediate()
     {
         float wrappedMinutes = Mathf.Repeat(currentTimeMinutes, 1440f);
-        float daylightSpan = Mathf.Max(1f, sunsetMinutes - sunriseMinutes);
-        DayPhase01 = Mathf.Clamp01((wrappedMinutes - sunriseMinutes) / daylightSpan);
-        IsNight = wrappedMinutes < sunriseMinutes || wrappedMinutes >= sunsetMinutes;
-        SunElevationDegrees = SunElevationAt(wrappedMinutes, sunriseMinutes, sunsetMinutes, noonSunElevation, midnightSunElevation);
-        ArtificialLightFactor = ArtificialLightFactorFor(SunElevationDegrees);
 
-        // Azimuth keeps travelling after sunset instead of snapping back east, so the
-        // moon (which sits opposite the sun) crosses the sky in one sweep too.
-        float nightSpan = Mathf.Max(1f, 1440f - daylightSpan);
-        float nightProgress = wrappedMinutes >= sunsetMinutes
-            ? (wrappedMinutes - sunsetMinutes) / nightSpan
-            : (wrappedMinutes + 1440f - sunsetMinutes) / nightSpan;
-        SunAzimuthDegrees = IsNight
-            ? Mathf.Lerp(sunsetAzimuth, sunriseAzimuth + 360f, Mathf.Clamp01(nightProgress))
-            : Mathf.Lerp(sunriseAzimuth, sunsetAzimuth, Mathf.Clamp01((wrappedMinutes - sunriseMinutes) / daylightSpan));
+        RefreshLocationFromCity();
+        RealSunActive = useRealSun && _hasLocation;
+        if (RealSunActive) ApplyRealSun(wrappedMinutes);
+
+        float sunrise = SunriseMinutes;
+        float sunset = SunsetMinutes;
+        float daylightSpan = Mathf.Max(1f, sunset - sunrise);
+        DayPhase01 = Mathf.Clamp01((wrappedMinutes - sunrise) / daylightSpan);
+        IsNight = wrappedMinutes < sunrise || wrappedMinutes >= sunset;
+
+        if (!RealSunActive)
+        {
+            SunElevationDegrees = SunElevationAt(wrappedMinutes, sunrise, sunset, noonSunElevation, midnightSunElevation);
+
+            // Azimuth keeps travelling after sunset instead of snapping back east, so the
+            // moon (which sits opposite the sun) crosses the sky in one sweep too.
+            float nightSpan = Mathf.Max(1f, 1440f - daylightSpan);
+            float nightProgress = wrappedMinutes >= sunset
+                ? (wrappedMinutes - sunset) / nightSpan
+                : (wrappedMinutes + 1440f - sunset) / nightSpan;
+            SunAzimuthDegrees = IsNight
+                ? Mathf.Lerp(sunsetAzimuth, sunriseAzimuth + 360f, Mathf.Clamp01(nightProgress))
+                : Mathf.Lerp(sunriseAzimuth, sunsetAzimuth, Mathf.Clamp01((wrappedMinutes - sunrise) / daylightSpan));
+        }
+        ArtificialLightFactor = ArtificialLightFactorFor(SunElevationDegrees);
 
         if (directionalSun != null)
         {

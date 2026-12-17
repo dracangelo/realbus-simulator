@@ -189,7 +189,7 @@ public class MainMenuUI : MonoBehaviour
             float balance = GameState.Instance != null && GameState.Instance.economy != null
                 ? GameState.Instance.economy.balanceKES
                 : 254000f;
-            currencyText.text = $"KES {balance:N0}";
+            currencyText.text = Money.Format(balance);
             currencyText.color = UITheme.Accent;
             currencyText.font = UITheme.GetFont(UITheme.FontWeight.Bold);
             currencyText.characterSpacing = 1f;
@@ -1273,7 +1273,7 @@ public class MainMenuUI : MonoBehaviour
         serviceButton.interactable = worn && affordable;
         if (serviceButtonText)
         {
-            serviceButtonText.text = worn ? $"SERVICE BUS (KES {fee:N0})" : "SERVICED";
+            serviceButtonText.text = worn ? $"SERVICE BUS ({Money.Format(fee)})" : "SERVICED";
             serviceButtonText.color = serviceButton.interactable ? UITheme.Background : UITheme.TextMuted;
         }
         if (serviceNoteText)
@@ -1285,7 +1285,7 @@ public class MainMenuUI : MonoBehaviour
             serviceNoteText.text = reported + (!worn
                 ? "New pads and tyres, engine freshly serviced."
                 : !affordable
-                    ? $"Not enough money for the KES {fee:N0} labour fee."
+                    ? $"Not enough money for the {Money.Format(fee)} labour fee."
                     : "Wear stays on the bus until it is serviced. Worn brakes stop weaker; worn tyres grip less.");
             serviceNoteText.color = worn && !affordable ? UITheme.Error : UITheme.TextSecondary;
         }
@@ -1368,7 +1368,7 @@ public class MainMenuUI : MonoBehaviour
         float engineCondition = Mathf.Clamp01(1f - (vehicle.engineHours / 250f));
 
         if (currencyText && gameState.economy != null)
-            currencyText.text = $"KES {gameState.economy.balanceKES:N0}";
+            currencyText.text = Money.Format(gameState.economy.balanceKES);
 
         ApplyStatValue(batteryValueText, $"{vehicle.fuelLitres:F0} / {fuelCapacity:F0}{unitLabel}", fuelColor);
         ApplyFill(batteryFill, fuelColor, fuelPercent);
@@ -1658,7 +1658,7 @@ public class MainMenuUI : MonoBehaviour
     {
         if (Mathf.Abs(payout) < 0.01f)
             return "No shift payout yet";
-        return $"KES {payout:N0} net";
+        return $"{Money.Format(payout)} net";
     }
 
     string BuildNextUnlockSummary(RankProgressSnapshot snapshot)

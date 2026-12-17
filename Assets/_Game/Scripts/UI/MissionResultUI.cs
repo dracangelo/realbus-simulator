@@ -250,15 +250,15 @@ public class MissionResultUI : MonoBehaviour
             : $"Trip {nextTrip} of {plannedTrips} next.";
     }
 
-    /// <summary>"Trips KES 9,800  +  Shift allowance KES 1,300  =  KES 11,100".</summary>
+    /// <summary>"Trips KES 9,800  +  Shift allowance KES 1,300  =  KES 11,100", in the local currency (<see cref="Money"/>).</summary>
     public static string ShiftPayLine(MissionResult result)
     {
         if (result == null) return string.Empty;
         int allowance = Mathf.Max(0, result.shiftAllowanceKES);
         int trips = result.netEarningsKES - allowance;
         return allowance > 0
-            ? $"Trips KES {trips:N0}  +  Shift allowance KES {allowance:N0}  =  KES {result.netEarningsKES:N0}"
-            : $"Trips KES {trips:N0}  •  no shift allowance (a missed trip or break forfeits it)";
+            ? $"Trips {Money.Format(trips)}  +  Shift allowance {Money.Format(allowance)}  =  {Money.Format(result.netEarningsKES)}"
+            : $"Trips {Money.Format(trips)}  •  no shift allowance (a missed trip or break forfeits it)";
     }
 
     /// <summary>"Incidents 1  •  Breaks 1/1  •  Bay: reversed in  •  Duty 1:22 of 1:15".</summary>
@@ -293,7 +293,7 @@ public class MissionResultUI : MonoBehaviour
             if (i > 0) lines.Append('\n');
             string name = string.IsNullOrWhiteSpace(trip.routeName) ? "Trip" : trip.routeName;
             if (name.Length > 26) name = name.Substring(0, 25) + "...";
-            lines.Append($"{i + 1}  {name}<pos=40%>{trip.punctuality:0}% on time<pos=56%>{trip.satisfaction:0}% happy<pos=70%>{trip.incidents} inc<pos=79%>{trip.fuelLitres:0.0} L<pos=88%>KES {trip.netKES:N0}");
+            lines.Append($"{i + 1}  {name}<pos=40%>{trip.punctuality:0}% on time<pos=56%>{trip.satisfaction:0}% happy<pos=70%>{trip.incidents} inc<pos=79%>{trip.fuelLitres:0.0} L<pos=88%>{Money.Format(trip.netKES)}");
         }
         return lines.ToString();
     }
@@ -371,7 +371,7 @@ public class MissionResultUI : MonoBehaviour
         }
         if (fareText)
         {
-            fareText.text = $"KES {result.netEarningsKES:N0}";
+            fareText.text = Money.Format(result.netEarningsKES);
             fareText.color = UITheme.Success;
             fareText.font = UITheme.GetFont(UITheme.FontWeight.Bold);
         }
@@ -435,8 +435,8 @@ public class MissionResultUI : MonoBehaviour
         int fuel = Mathf.Max(0, result.fuelRefuelCostKES);
         int service = Mathf.Max(0, result.maintenanceCostKES);
         int fares = result.netEarningsKES + fuel + service;
-        string refuel = fuel > 0 ? $"  −  Depot refuel KES {fuel:N0}" : string.Empty;
-        return $"Fares KES {fares:N0}{refuel}  −  Service KES {service:N0}  =  KES {result.netEarningsKES:N0}";
+        string refuel = fuel > 0 ? $"  −  Depot refuel {Money.Format(fuel)}" : string.Empty;
+        return $"Fares {Money.Format(fares)}{refuel}  −  Service {Money.Format(service)}  =  {Money.Format(result.netEarningsKES)}";
     }
 
     void EnsureProgressUi()

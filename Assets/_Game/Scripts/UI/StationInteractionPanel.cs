@@ -357,9 +357,9 @@ public class StationInteractionPanel : MonoBehaviour
         }
 
         estimateLabel.text = active
-            ? $"{Localization.Get("station.estimated")}  KES {station.SessionCostKES:N0}"
+            ? $"{Localization.Get("station.estimated")}  {Money.Format(station.SessionCostKES)}"
             : $"{Localization.Get("station.add")} {target:0.#} {unit}\n" +
-              $"{Localization.Get("station.estimated")}  KES {cost:N0}";
+              $"{Localization.Get("station.estimated")}  {Money.Format(cost)}";
 
         string block = station.GetStartBlockReasonKey();
         string statusKey = active ? "station.progress" : block ?? "station.ready";

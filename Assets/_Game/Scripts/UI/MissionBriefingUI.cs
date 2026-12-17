@@ -131,7 +131,7 @@ public class MissionBriefingUI : MonoBehaviour
 
         // Stat labels color
         ApplyStatTheme(stopsCountText, "— stops");
-        ApplyStatTheme(fareText, "KES —");
+        ApplyStatTheme(fareText, $"{Money.Active.prefix.Trim()} —");
         ApplyStatTheme(departureText, "——:——");
         ApplyStatTheme(durationText, "— min");
     }
@@ -210,7 +210,7 @@ public class MissionBriefingUI : MonoBehaviour
             float fare = DispatcherManager.Instance != null
                 ? DispatcherManager.Instance.GetFareForRoute(activeRoute)
                 : activeRoute.baseFare;
-            fareText.text = $"KES {fare:F0}";
+            fareText.text = Money.Format(fare);
             fareText.color = UITheme.Success;
             fareText.font = UITheme.GetFont(UITheme.FontWeight.Bold);
         }
@@ -257,20 +257,75 @@ public class MissionBriefingUI : MonoBehaviour
             float interval = activeRoute.stops.Length > 1
                 ? scheduledDuration / (activeRoute.stops.Length - 1)
                 : 0f;
+            var arrivals = new float[activeRoute.stops.Length];
             for (int i = 0; i < activeRoute.stops.Length; i++)
             {
                 bool isFirst = i == 0;
                 bool isLast = i == activeRoute.stops.Length - 1;
                 string prefix = isFirst ? "◉  " : isLast ? "◉  " : "○  ";
                 float arrival = scheduledDeparture + interval * i;
+                arrivals[i] = arrival;
                 stops += $"{prefix}{activeRoute.stops[i].stopName}  ·  {FormatClockTime(arrival)}\n";
             }
-            stopsListText.text = string.IsNullOrWhiteSpace(pressureSummary)
+
+            string header = pressureSummary;
+            var clock = TimeOfDaySystem.Instance;
+            if (clock != null && clock.RealSunActive)
+            {
+                // The sky runs on the world clock, which is faster than the timetable:
+                // predict each stop on that clock from now, assuming the run keeps time.
+                var skyArrivals = new float[arrivals.Length];
+                float skyRate = clock.WorldMinutesPerRealMinute;
+                for (int i = 0; i < arrivals.Length; i++)
+                    skyArrivals[i] = clock.currentTimeMinutes + (arrivals[i] - scheduledDeparture) * skyRate;
+                string daylight = DaylightSummary(clock.CalendarDate, clock.SunDay, skyArrivals);
+                header = string.IsNullOrWhiteSpace(header) ? daylight : $"{daylight}\n{header}";
+            }
+            stopsListText.text = string.IsNullOrWhiteSpace(header)
                 ? stops.TrimEnd()
-                : $"{pressureSummary}\n\n{stops.TrimEnd()}";
+                : $"{header}\n\n{stops.TrimEnd()}";
             stopsListText.color = UITheme.TextSecondary;
             stopsListText.font = UITheme.GetFont(UITheme.FontWeight.Regular);
         }
+    }
+
+    /// <summary>
+    /// One line on the light the run will be driven in: the date, the city's own
+    /// sunrise and sunset, and the stop at which the street turns dark (or light).
+    /// A December run in Hamburg and a December run in Nairobi read differently here,
+    /// which is the point: headlights, glare and passengers' visibility follow it.
+    /// </summary>
+    public static string DaylightSummary(System.DateTime date, SolarCalculator.Day day, float[] stopArrivalMinutes)
+    {
+        string dateText = date.ToString("ddd d MMM", System.Globalization.CultureInfo.InvariantCulture);
+        switch (day.kind)
+        {
+            case SolarCalculator.DayKind.PolarDay:
+                return $"{dateText}  ·  Midnight sun: daylight all run";
+            case SolarCalculator.DayKind.PolarNight:
+                return $"{dateText}  ·  Polar night: no sunrise today, headlights all run";
+        }
+
+        float sunrise = (float)day.sunriseMinutes;
+        float sunset = (float)day.sunsetMinutes;
+        string line = $"{dateText}  ·  Sunrise {FormatClockTime(sunrise)}  ·  Sunset {FormatClockTime(sunset)}";
+        if (stopArrivalMinutes == null || stopArrivalMinutes.Length == 0) return line;
+
+        bool Light(float minutes)
+        {
+            float m = Mathf.Repeat(minutes, 1440f);
+            return m >= sunrise && m < sunset;
+        }
+
+        bool startsLight = Light(stopArrivalMinutes[0]);
+        for (int i = 1; i < stopArrivalMinutes.Length; i++)
+        {
+            if (Light(stopArrivalMinutes[i]) == startsLight) continue;
+            return startsLight
+                ? $"{line}  ·  Dark from stop {i + 1}: headlights on"
+                : $"{line}  ·  Light from stop {i + 1}";
+        }
+        return startsLight ? $"{line}  ·  All in daylight" : $"{line}  ·  Night run: headlights on";
     }
 
     static string FormatClockTime(float minutes)

@@ -99,7 +99,7 @@ public class GarageProgressionPanel : MonoBehaviour
             Anchor(description.rectTransform, new Vector2(0.28f, 0f), new Vector2(0.68f, 1f), new Vector2(8f, 8f), new Vector2(-8f, -8f));
 
             bool purchased = activeBus != null && manager.IsPurchased(activeBus.busId, definition);
-            string buttonLabel = purchased ? "INSTALLED" : $"KES {definition.priceKES:N0}";
+            string buttonLabel = purchased ? "INSTALLED" : Money.Format(definition.priceKES);
             Button buy = CreateButton("Buy", row, buttonLabel, purchased ? UITheme.SurfaceHigh : UITheme.Accent);
             buy.interactable = !purchased && activeBus != null;
             Anchor(buy.GetComponent<RectTransform>(), new Vector2(0.7f, 0.15f), new Vector2(1f, 0.85f), new Vector2(10f, 0f), new Vector2(-14f, 0f));

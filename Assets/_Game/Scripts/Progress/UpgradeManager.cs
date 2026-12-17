@@ -95,7 +95,7 @@ public class UpgradeManager : MonoBehaviour
         var economy = GameState.Instance != null ? GameState.Instance.economy : null;
         if (economy == null || economy.balanceKES < definition.priceKES)
         {
-            message = $"Requires KES {definition.priceKES:N0}.";
+            message = $"Requires {Money.Format(definition.priceKES)}.";
             return false;
         }
 

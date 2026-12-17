@@ -49,7 +49,7 @@ public class TicketMachine : MonoBehaviour
         lines.Append('\n');
         if (duty > 0) lines.Append($"DUTY {duty}   TRIP {trip}/{plannedTrips}\n");
         lines.Append($"TICKETS     {ticketsIssued}\n");
-        lines.Append($"FARES       KES {faresKES:N0}\n");
+        lines.Append($"FARES       {Money.Format(faresKES)}\n");
         lines.Append($"ON BOARD    {onBoard}\n");
         lines.Append(string.IsNullOrWhiteSpace(nextStop) ? "NEXT        -" : $"NEXT        {nextStop.ToUpperInvariant()}");
         return lines.ToString();

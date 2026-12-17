@@ -73,12 +73,14 @@ public class CityDefinition : ScriptableObject
 
     public bool IsRainySeason()
     {
-        return IsMonthInSeason(System.DateTime.Now.Month, rainySeasonMonths);
+        // The world calendar, so a session set in December gets December's season
+        // as well as December's sun.
+        return IsMonthInSeason(TimeOfDaySystem.CurrentDate().Month, rainySeasonMonths);
     }
 
     public bool IsSnowSeason()
     {
-        return IsMonthInSeason(System.DateTime.Now.Month, snowSeasonMonths);
+        return IsMonthInSeason(TimeOfDaySystem.CurrentDate().Month, snowSeasonMonths);
     }
 
     private static bool IsMonthInSeason(int month, int[] seasonMonths)

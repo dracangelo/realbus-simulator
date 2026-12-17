@@ -455,7 +455,7 @@ public class RouteSelectUI : MonoBehaviour
             : "NO OWNED BUS";
         IReadOnlyList<DispatchDriver> drivers = DispatcherManager.EnsureExists().Drivers;
         dispatchDriverValue.text = drivers.Count > 0 ? drivers[dispatchDriverIndex].displayName : "NO DRIVER";
-        dispatchFareValue.text = $"${dispatchDraft.fareKES:0}";
+        dispatchFareValue.text = Money.Format(dispatchDraft.fareKES);
         int hour = Mathf.FloorToInt(dispatchDraft.departureTimeMinutes / 60f) % 24;
         int minute = Mathf.FloorToInt(dispatchDraft.departureTimeMinutes % 60f);
         int hour12 = hour % 12;

@@ -330,7 +330,7 @@ public class GasStationServicePoint : MonoBehaviour
         if (fuel.GetMissingFuelLitres() <= .01f)
         {
             string full = Localization.Get("station.fullTank");
-            AnnounceFull($"{full} · KES {SessionCostKES:N0}");
+            AnnounceFull($"{full} · {Money.Format(SessionCostKES)}");
         }
         return true;
     }
@@ -368,7 +368,7 @@ public class GasStationServicePoint : MonoBehaviour
         if (battery.GetMissingChargeKWh() <= .01f)
         {
             string full = Localization.Get("station.fullTank");
-            AnnounceFull($"{full} · KES {SessionCostKES:N0}");
+            AnnounceFull($"{full} · {Money.Format(SessionCostKES)}");
         }
         return true;
     }
@@ -439,7 +439,7 @@ public class GasStationServicePoint : MonoBehaviour
             (LastSessionMode == ServiceMode.None && serviceBattery && battery != null);
         string unit = charged ? "kWh" : "L";
         SubtitleManager.EnsureExists().Show(title,
-            $"{SessionAmount:N1} {unit} · KES {SessionCostKES:N0}", 3f);
+            $"{SessionAmount:N1} {unit} · {Money.Format(SessionCostKES)}", 3f);
     }
 
     void Unbind()
