@@ -233,6 +233,7 @@
     <Compile Include="Assets/_Game/Scripts/UI/UITheme.cs" />
     <Compile Include="Assets/_Game/Scripts/City/GameState.cs" />
     <Compile Include="Assets/_Game/Scripts/Bus/EngineSystem.cs" />
+    <Compile Include="Assets/_Game/Scripts/Audio/SoundLibrary.cs" />
     <Compile Include="Assets/_Game/Scripts/Traffic/PedestrianSpawner.cs" />
     <Compile Include="Assets/_Game/Scripts/Debug/RuntimeTarmacApplier.cs" />
     <Compile Include="Assets/_Game/Scripts/Util/DistanceVisibility.cs" />

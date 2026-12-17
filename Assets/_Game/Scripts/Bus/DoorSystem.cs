@@ -36,7 +36,7 @@ public class DoorSystem : MonoBehaviour
     {
         if (Bus == null || !CanKneel(Bus.kneelingSuspensionActive, Mathf.Abs(Bus.currentSpeedKmh))) return false;
         Bus.RequestKneelingSuspension(!Bus.kneelingSuspensionActive);
-        BusControls.For(Bus).PlayCabin(ControlSounds.AirHiss, 0.55f);
+        BusControls.For(Bus).PlayCabin(ControlSounds.KneelHiss, 0.55f);
         return true;
     }
 

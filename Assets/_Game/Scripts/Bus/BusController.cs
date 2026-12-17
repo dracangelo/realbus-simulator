@@ -1006,7 +1006,8 @@ public class BusController : MonoBehaviour
             hornAudio.spatialBlend = 0.6f;
         }
         if (hornAudio.clip == null)
-            hornAudio.clip = ProceduralAudio.ToClip("BusHorn", ProceduralAudio.CarHorn(0.7f, 277f, 349f, 0.8f), false);
+            hornAudio.clip = SoundLibrary.GetOr(SoundLibrary.HornBus,
+                ProceduralAudio.ToClip("BusHorn", ProceduralAudio.CarHorn(0.7f, 277f, 349f, 0.8f), false));
         hornAudio.Play();
     }
 

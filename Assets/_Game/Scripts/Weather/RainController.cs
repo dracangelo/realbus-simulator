@@ -11,6 +11,8 @@ public class RainController : MonoBehaviour
     [Header("Rain Sound")]
     public AudioSource rainAudio;
     public AudioClip lightRainClip;
+    /// <summary>Steady rain for LightRain; falls back to the light clip when missing.</summary>
+    public AudioClip mediumRainClip;
     public AudioClip heavyRainClip;
     [Tooltip("Unused: LightningSystem makes the thunder, timed to each strike's distance.")]
     public AudioClip thunderClip;
@@ -312,7 +314,7 @@ public class RainController : MonoBehaviour
             case WeatherState.LightRain:
                 StopInactiveParticles(rainParticles);
                 SetParticles(rainParticles, intensity * 0.6f);
-                SetAudio(lightRainClip, intensity * 0.6f);
+                SetAudio(mediumRainClip != null ? mediumRainClip : lightRainClip, intensity * 0.6f);
                 SetWetRoad(intensity * 0.6f);
                 SetWipers(true, intensity);
                 break;
@@ -361,9 +363,9 @@ public class RainController : MonoBehaviour
     }
 
     /// <summary>
-    /// The project ships no audio files, so without this the rain fell in silence:
-    /// an ambient source and two generated rain beds (WeatherAudio) when the scene
-    /// gives none.
+    /// An ambient source and the rain beds: the recordings in Resources/Sounds
+    /// (light, steady, heavy) when they are there, otherwise two generated beds
+    /// (WeatherAudio) so rain never falls in silence.
     /// </summary>
     void EnsureRainAudio()
     {
@@ -377,6 +379,9 @@ public class RainController : MonoBehaviour
             var profile = RealBusAudioManager.Instance != null ? RealBusAudioManager.Instance.productionProfile : null;
             if (profile != null) rainAudio.outputAudioMixerGroup = profile.ambienceGroup;
         }
+        if (lightRainClip == null) lightRainClip = SoundLibrary.Get(SoundLibrary.RainLight);
+        if (mediumRainClip == null) mediumRainClip = SoundLibrary.Get(SoundLibrary.RainMedium);
+        if (heavyRainClip == null) heavyRainClip = SoundLibrary.Get(SoundLibrary.RainHeavy);
         if (lightRainClip == null)
             lightRainClip = ProceduralAudio.ToClip("Generated Light Rain", WeatherAudio.RainLoop(6f, 0.25f, 31), true);
         if (heavyRainClip == null)

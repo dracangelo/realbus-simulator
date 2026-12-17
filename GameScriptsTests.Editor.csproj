@@ -70,6 +70,8 @@
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/StreetFurnitureTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/GameplayRulesTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/WetRoadTests.cs" />
+    <Compile Include="Assets/_Game/Scripts/Tests/Editor/TrafficDisciplineTests.cs" />
+    <Compile Include="Assets/_Game/Scripts/Tests/Editor/SoundLibraryTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/TrafficLiveryTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/MapTileWindowTests.cs" />
     <Compile Include="Assets/_Game/Scripts/Tests/Editor/RealSunTests.cs" />

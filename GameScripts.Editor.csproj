@@ -96,6 +96,7 @@
     <Compile Include="Assets/_Game/Scripts/Editor/RouteDebugVisualiser.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/GameplaySmokeCheck.cs" />
     <Compile Include="Assets/_Game/Scripts/Editor/MapboxTokenDiagnosticsTool.cs" />
+    <Compile Include="Assets/_Game/Scripts/Editor/SoundImportSettings.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="Assets/_Game/Scripts/Editor/GameScripts.Editor.asmdef" />

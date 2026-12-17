@@ -41,9 +41,11 @@ public static class TrafficHorn
     {
         if (sources != null && sources[0] != null) return;
         if (shortHorn == null)
-            shortHorn = ProceduralAudio.ToClip("Traffic horn (tap)", ProceduralAudio.CarHorn(0.22f, 415f, 523f, 0.9f), false);
+            shortHorn = SoundLibrary.GetOr(SoundLibrary.HornCarTap,
+                ProceduralAudio.ToClip("Traffic horn (tap)", ProceduralAudio.CarHorn(0.22f, 415f, 523f, 0.9f), false));
         if (longHorn == null)
-            longHorn = ProceduralAudio.ToClip("Traffic horn (blast)", ProceduralAudio.CarHorn(0.9f, 415f, 523f, 0.9f), false);
+            longHorn = SoundLibrary.GetOr(SoundLibrary.HornCarBlast,
+                ProceduralAudio.ToClip("Traffic horn (blast)", ProceduralAudio.CarHorn(0.9f, 415f, 523f, 0.9f), false));
 
         var root = new GameObject("TrafficHorns");
         Object.DontDestroyOnLoad(root);

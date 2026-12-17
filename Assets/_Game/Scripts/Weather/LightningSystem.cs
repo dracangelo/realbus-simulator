@@ -180,6 +180,8 @@ public class LightningSystem : MonoBehaviour
     readonly List<AudioClip> nearThunder = new List<AudioClip>(), farThunder = new List<AudioClip>();
     int thunderClipsMade;
     const int ThunderVariants = 3;
+    /// <summary>The pools hold the recordings from Resources, which are shared and must not be destroyed.</summary>
+    bool recordedThunder;
 
     Material boltMaterial;
     Mesh boltMesh;
@@ -206,8 +208,11 @@ public class LightningSystem : MonoBehaviour
         if (boltMaterial != null) Destroy(boltMaterial);
         if (boltMesh != null) Destroy(boltMesh);
         if (boltObject != null) Destroy(boltObject);
-        foreach (var clip in nearThunder) if (clip != null) Destroy(clip);
-        foreach (var clip in farThunder) if (clip != null) Destroy(clip);
+        if (!recordedThunder)
+        {
+            foreach (var clip in nearThunder) if (clip != null) Destroy(clip);
+            foreach (var clip in farThunder) if (clip != null) Destroy(clip);
+        }
     }
 
     void Update()
@@ -327,12 +332,36 @@ public class LightningSystem : MonoBehaviour
 
     void MakeNextThunderClip()
     {
+        if (thunderClipsMade == 0 && UseRecordedThunder()) return;
         int index = thunderClipsMade++;
         bool near = index < ThunderVariants;
         float km = near ? 0.6f + index * 0.3f : 2.5f + (index - ThunderVariants) * 2f;
         AudioClip clip = ProceduralAudio.ToClip(near ? "Generated Thunder Near" : "Generated Thunder Far",
             WeatherAudio.Thunder(km, 101 + index), false);
         (near ? nearThunder : farThunder).Add(clip);
+    }
+
+    /// <summary>
+    /// Fills the pools with the recorded clap and rumbles when they are in the
+    /// build. Returns false, leaving the pools empty, when any is missing, so the
+    /// storm never mixes a recording with a synthesised roll.
+    /// </summary>
+    bool UseRecordedThunder()
+    {
+        AudioClip near = SoundLibrary.Get(SoundLibrary.ThunderNear);
+        if (near == null) return false;
+        var far = new List<AudioClip>();
+        foreach (string name in SoundLibrary.ThunderFar)
+        {
+            AudioClip clip = SoundLibrary.Get(name);
+            if (clip == null) return false;
+            far.Add(clip);
+        }
+        nearThunder.Add(near);
+        farThunder.AddRange(far);
+        recordedThunder = true;
+        thunderClipsMade = ThunderVariants * 2;
+        return true;
     }
 
     void EnsureThunderSources()
