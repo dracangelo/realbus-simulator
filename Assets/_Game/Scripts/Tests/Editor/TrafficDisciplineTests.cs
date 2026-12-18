@@ -186,12 +186,12 @@ public class TrafficDisciplineTests
         for (int seed = 0; seed < 100; seed += 7)
         {
             BuildStraight(false, 4, drivesOnLeft);
-            int twoWay = TrafficLane.PickLaneForVehicle(graph, 0, 1, AIVehicleController.VehicleType.Car, 1f, seed);
+            int twoWay = TrafficLane.PickLaneForVehicle(graph, 0, 1, VehicleClass.Car, 1f, seed);
             int twoWayRank = KerbRank(graph, twoWay);
             Object.DestroyImmediate(root);
 
             BuildStraight(true, 4, drivesOnLeft);
-            int oneWay = TrafficLane.PickLaneForVehicle(graph, 0, 1, AIVehicleController.VehicleType.Car, 1f, seed);
+            int oneWay = TrafficLane.PickLaneForVehicle(graph, 0, 1, VehicleClass.Car, 1f, seed);
             Assert.That(KerbRank(graph, oneWay), Is.EqualTo(twoWayRank), $"seed {seed}");
             Object.DestroyImmediate(root);
         }
@@ -215,7 +215,7 @@ public class TrafficDisciplineTests
         foreach (bool oneWay in new[] { false, true })
         {
             BuildStraight(oneWay, 2, true);
-            int lane = TrafficLane.PickLaneForVehicle(graph, 0, 1, AIVehicleController.VehicleType.Bus, 1f, 3);
+            int lane = TrafficLane.PickLaneForVehicle(graph, 0, 1, VehicleClass.Bus, 1f, 3);
             Assert.That(KerbRank(graph, lane), Is.Zero, oneWay ? "one-way" : "two-way");
             Object.DestroyImmediate(root);
         }

@@ -10,7 +10,7 @@ using UnityEngine;
 /// </summary>
 public class TrafficPresentationCull : MonoBehaviour
 {
-    public float visibleDistance = TrafficPerformancePolicy.PresentationDistanceMeters;
+    public float visibleDistance = 180f;
     public float checkInterval = 0.5f;
 
     Light[] lights;

@@ -45,7 +45,8 @@ public class StopCrowd : MonoBehaviour
 
     void Start()
     {
-        people = Resources.LoadAll<GameObject>(ResourceFolder);
+        people = System.Array.FindAll(Resources.LoadAll<GameObject>(ResourceFolder),
+            person => person != null && !TrafficPoliceOfficer.IsOfficerModel(person.name));
         budget = CrowdPerformancePolicy.BudgetForQuality(QualitySettings.GetQualityLevel(),
             Application.isMobilePlatform, Mathf.Max(1, maxFigures));
         if (people == null || people.Length == 0) enabled = false;

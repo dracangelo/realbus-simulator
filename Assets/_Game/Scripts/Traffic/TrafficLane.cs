@@ -165,7 +165,7 @@ public static class TrafficLane
     /// - Standard traffic distributes across all available lanes so multi-lane roads are alive.
     /// </summary>
     public static int PickLaneForVehicle(AIRoadGraph graph, int fromNode, int toNode,
-        AIVehicleController.VehicleType type, float desiredSpeedFactor = 1f, int seed = -1)
+        VehicleClass type, float desiredSpeedFactor = 1f, int seed = -1)
     {
         if (graph == null || !graph.IsValidNode(fromNode) || !graph.IsValidNode(toNode)) return 0;
         int lanes = Mathf.Max(1, graph.GetLaneCount(fromNode, toNode));
@@ -174,12 +174,12 @@ public static class TrafficLane
         int cruise = CruiseLane(graph, fromNode, toNode);
         int fast = FastestLane(graph, fromNode, toNode);
 
-        if (type == AIVehicleController.VehicleType.Bus || type == AIVehicleController.VehicleType.Truck)
+        if (type == VehicleClass.Bus || type == VehicleClass.Truck)
         {
             return cruise;
         }
 
-        if (type == AIVehicleController.VehicleType.Emergency || desiredSpeedFactor >= 1.08f)
+        if (type == VehicleClass.Emergency || desiredSpeedFactor >= 1.08f)
         {
             return fast;
         }

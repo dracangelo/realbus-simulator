@@ -496,91 +496,6 @@ public class RealismSystemsTests
     }
 
     [Test]
-    public void BusDepotManager_RunsYardTrafficOnItsOwnLanesAndHoldsItForThePlayer()
-    {
-        var depotGo = new GameObject("DepotTrafficTest");
-        var busGo = new GameObject("DepotTrafficBus");
-        var roadGo = new GameObject("DepotTrafficRoads");
-        BusDepotManager.ResetZones();
-        try
-        {
-            var roadBuilder = roadGo.AddComponent<OSMRoadMeshBuilder>();
-            var depotManager = depotGo.AddComponent<BusDepotManager>();
-            depotManager.spawnDepotTraffic = true;
-            var bus = busGo.AddComponent<BusController>();
-            Assert.IsTrue(depotManager.TrySpawnDepotAndResolveBay(DepotTestRoute(), new Vector3(100f, 0f, 100f), bus,
-                out _, out _, out _));
-
-            var traffic = depotManager.currentTraffic;
-            Assert.IsNotNull(traffic, "a placed depot runs yard traffic on its lanes");
-            Assert.That(traffic.NodeTotal, Is.EqualTo(DepotTrafficSpawner.NodeCount), "the circuit is a closed loop");
-            Assert.That(traffic.VehicleCount, Is.GreaterThan(0), "the yard must actually have traffic");
-            Assert.That(traffic.VehicleCount, Is.EqualTo(traffic.vehiclesToSpawn));
-            Assert.IsTrue(traffic.Graph.privateLaneCircuit,
-                "a yard circuit must never be bindable as the city traffic graph");
-
-            for (int i = 0; i < traffic.NodeTotal; i++)
-                Assert.That(traffic.Graph.nodes[i].nextNodeIndices[0], Is.EqualTo((i + 1) % DepotTrafficSpawner.NodeCount),
-                    $"node {i} must lead to the next node of the circuit");
-
-            // The circuit is the depot's own geometry: the road mouths at the kerb...
-            var lanes = depotManager.CurrentDepotRoads;
-            Assert.That(FlatDistance(traffic.Graph.GetNodePosition(DepotTrafficSpawner.EntryMouthNode), lanes[0][0]),
-                Is.LessThan(0.05f), "the circuit enters through the entry driveway");
-            Assert.That(FlatDistance(traffic.Graph.GetNodePosition(DepotTrafficSpawner.ExitMouthNode),
-                lanes[2][lanes[2].Length - 1]), Is.LessThan(0.05f), "and leaves through the exit driveway");
-            // ...and the street either side of it, so vehicles arrive and depart.
-            Vector3 kerb = depotManager.currentKerbPosition;
-            Assert.That(FlatDistance(traffic.Graph.GetNodePosition(DepotTrafficSpawner.StreetApproachNode), kerb),
-                Is.GreaterThan(traffic.approachDistanceMeters * 0.5f), "traffic must come from the street");
-            Assert.That(FlatDistance(traffic.Graph.GetNodePosition(DepotTrafficSpawner.StreetDepartureNode), kerb),
-                Is.GreaterThan(traffic.approachDistanceMeters * 0.5f), "and leave onto it");
-
-            // Street traffic has to sit the configured distance off the kerb, not off
-            // the driveway mouth (which now reaches onto the carriageway), or the
-            // ambient lane would be dragged into the middle of the road.
-            Vector3 yardForward = depotManager.currentDepot.transform.forward;
-            Vector3 toStreet = kerb - depotManager.currentDepot.transform.position;
-            toStreet.y = 0f;
-            toStreet = Vector3.ProjectOnPlane(toStreet, yardForward).normalized;
-            Vector3 approachNode = traffic.Graph.GetNodePosition(DepotTrafficSpawner.StreetApproachNode);
-            float lateral = Vector3.Dot(approachNode - kerb, toStreet);
-            Assert.That(lateral, Is.EqualTo(traffic.streetLaneOffsetMeters).Within(0.05f),
-                "the street lane must be offset from the kerb, not from the driveway mouth");
-
-            // The gate: traffic is held off the aisles while the player's bus is in
-            // the yard, and a vehicle already inside is allowed to finish leaving.
-            Assert.IsTrue(DepotTrafficSpawner.ShouldHoldTraffic(true, false), "street traffic must hold for a bus in the yard");
-            Assert.IsFalse(DepotTrafficSpawner.ShouldHoldTraffic(true, true), "a vehicle in the yard must be allowed to leave");
-            Assert.IsFalse(DepotTrafficSpawner.ShouldHoldTraffic(false, false), "traffic flows once the bus is out");
-            Assert.IsTrue(traffic.IsInsideYard(depotManager.currentDepot.transform.position),
-                "the yard centre is inside the yard its traffic serves");
-
-            int vehicles = 0;
-            foreach (Transform child in traffic.transform)
-            {
-                var spline = child.GetComponent<SplineVehicle>();
-                if (spline == null) continue;   // circuit node markers are children too
-                vehicles++;
-                Assert.AreSame(traffic.Graph, spline.roadGraph, $"{child.name} must drive the yard circuit");
-                Assert.IsNull(child.GetComponent<AIVehicleController>(), $"{child.name} must not drive itself");
-                Assert.IsNull(child.GetComponent<BusController>(), $"{child.name} must not be a second player bus");
-                var body = child.GetComponent<Rigidbody>();
-                if (body != null)
-                    Assert.IsTrue(body.isKinematic, $"{child.name} must not fall or fight the spline");
-            }
-            Assert.That(vehicles, Is.EqualTo(traffic.VehicleCount), "every yard vehicle is a spline vehicle");
-        }
-        finally
-        {
-            Object.DestroyImmediate(depotGo);
-            Object.DestroyImmediate(busGo);
-            Object.DestroyImmediate(roadGo);
-            BusDepotManager.ResetZones();
-        }
-    }
-
-    [Test]
     public void BusController_ThrottleReleasesTheParkingBrakeSoADepotBusCanDriveOut()
     {
         var busGo = new GameObject("DepotDepartureBus");
@@ -717,5 +632,87 @@ public class RealismSystemsTests
             centre + right * (width * .5f) + forward * (depth * .5f),
             centre - right * (width * .5f) + forward * (depth * .5f)
         };
+    }
+
+    [Test]
+    public void BusDepotManager_RunsYardTrafficOnItsOwnLanesAndHoldsItForThePlayer()
+    {
+        var depotGo = new GameObject("DepotTrafficTest");
+        var busGo = new GameObject("DepotTrafficBus");
+        var roadGo = new GameObject("DepotTrafficRoads");
+        BusDepotManager.ResetZones();
+        try
+        {
+            var roadBuilder = roadGo.AddComponent<OSMRoadMeshBuilder>();
+            var depotManager = depotGo.AddComponent<BusDepotManager>();
+            depotManager.spawnDepotTraffic = true;
+            var bus = busGo.AddComponent<BusController>();
+            Assert.IsTrue(depotManager.TrySpawnDepotAndResolveBay(DepotTestRoute(), new Vector3(100f, 0f, 100f), bus,
+                out _, out _, out _));
+
+            var traffic = depotManager.currentTraffic;
+            Assert.IsNotNull(traffic, "a placed depot runs yard traffic on its lanes");
+            Assert.That(traffic.NodeTotal, Is.EqualTo(DepotTrafficSpawner.NodeCount), "the circuit is a closed loop");
+            Assert.That(traffic.VehicleCount, Is.GreaterThan(0), "the yard must actually have traffic");
+            Assert.That(traffic.VehicleCount, Is.EqualTo(traffic.vehiclesToSpawn));
+            Assert.IsTrue(traffic.Graph.privateLaneCircuit,
+                "a yard circuit must never be bindable as the city traffic graph");
+
+            for (int i = 0; i < traffic.NodeTotal; i++)
+                Assert.That(traffic.Graph.nodes[i].nextNodeIndices[0], Is.EqualTo((i + 1) % DepotTrafficSpawner.NodeCount),
+                    $"node {i} must lead to the next node of the circuit");
+
+            // The circuit is the depot's own geometry: the road mouths at the kerb...
+            var lanes = depotManager.CurrentDepotRoads;
+            Assert.That(FlatDistance(traffic.Graph.GetNodePosition(DepotTrafficSpawner.EntryMouthNode), lanes[0][0]),
+                Is.LessThan(0.05f), "the circuit enters through the entry driveway");
+            Assert.That(FlatDistance(traffic.Graph.GetNodePosition(DepotTrafficSpawner.ExitMouthNode),
+                lanes[2][lanes[2].Length - 1]), Is.LessThan(0.05f), "and leaves through the exit driveway");
+            // ...and the street either side of it, so vehicles arrive and depart.
+            Vector3 kerb = depotManager.currentKerbPosition;
+            Assert.That(FlatDistance(traffic.Graph.GetNodePosition(DepotTrafficSpawner.StreetApproachNode), kerb),
+                Is.GreaterThan(traffic.approachDistanceMeters * 0.5f), "traffic must come from the street");
+            Assert.That(FlatDistance(traffic.Graph.GetNodePosition(DepotTrafficSpawner.StreetDepartureNode), kerb),
+                Is.GreaterThan(traffic.approachDistanceMeters * 0.5f), "and leave onto it");
+
+            // Street traffic has to sit the configured distance off the kerb, not off
+            // the driveway mouth (which now reaches onto the carriageway), or the
+            // ambient lane would be dragged into the middle of the road.
+            Vector3 yardForward = depotManager.currentDepot.transform.forward;
+            Vector3 toStreet = kerb - depotManager.currentDepot.transform.position;
+            toStreet.y = 0f;
+            toStreet = Vector3.ProjectOnPlane(toStreet, yardForward).normalized;
+            Vector3 approachNode = traffic.Graph.GetNodePosition(DepotTrafficSpawner.StreetApproachNode);
+            float lateral = Vector3.Dot(approachNode - kerb, toStreet);
+            Assert.That(lateral, Is.EqualTo(traffic.streetLaneOffsetMeters).Within(0.05f),
+                "the street lane must be offset from the kerb, not from the driveway mouth");
+
+            // The gate: traffic is held off the aisles while the player's bus is in
+            // the yard, and a vehicle already inside is allowed to finish leaving.
+            Assert.IsTrue(DepotTrafficSpawner.ShouldHoldTraffic(true, false), "street traffic must hold for a bus in the yard");
+            Assert.IsFalse(DepotTrafficSpawner.ShouldHoldTraffic(true, true), "a vehicle in the yard must be allowed to leave");
+            Assert.IsFalse(DepotTrafficSpawner.ShouldHoldTraffic(false, false), "traffic flows once the bus is out");
+            Assert.IsTrue(traffic.IsInsideYard(depotManager.currentDepot.transform.position),
+                "the yard centre is inside the yard its traffic serves");
+
+            int vehicles = 0;
+            foreach (Transform child in traffic.transform)
+            {
+                var car = child.GetComponent<TrafficVehicle>();
+                if (car == null) continue;   // circuit node markers are children too
+                vehicles++;
+                if (car.HasRoute) Assert.AreSame(traffic.Graph, car.Graph, $"{child.name} must drive the yard circuit");
+                Assert.IsNull(child.GetComponent<BusController>(), $"{child.name} must not be a second player bus");
+                Assert.IsFalse(car.IsPhysical, $"{child.name} moves along the yard circuit, never as a loose body");
+            }
+            Assert.That(vehicles, Is.EqualTo(traffic.VehicleCount), "every yard vehicle is a traffic vehicle");
+        }
+        finally
+        {
+            Object.DestroyImmediate(depotGo);
+            Object.DestroyImmediate(busGo);
+            Object.DestroyImmediate(roadGo);
+            BusDepotManager.ResetZones();
+        }
     }
 }

@@ -43,14 +43,14 @@ public static class CityTrafficSignals
     /// </summary>
     public static int Rebuild(AIRoadGraph graph, BusRoute route, bool importedHousing = true,
         int maxJunctions = DefaultMaxJunctions, float focusRadiusMeters = DefaultFocusRadiusMeters,
-        float minSpacingMeters = DefaultMinSpacingMeters, int maxImportedHousingJunctions = 1)
+        float minSpacingMeters = DefaultMinSpacingMeters)
     {
         if (graph == null) return 0;
 
         Clear(graph);
         var focus = CollectRouteSamples(route);
         var junctions = FindJunctions(graph, focus, maxJunctions, focusRadiusMeters, minSpacingMeters);
-        return BuildAt(graph, junctions, importedHousing, maxImportedHousingJunctions);
+        return BuildAt(graph, junctions, importedHousing);
     }
 
     /// <summary>Removes every signal this service built for <paramref name="graph"/>.</summary>
@@ -75,25 +75,21 @@ public static class CityTrafficSignals
     /// have approaches on both axes; a junction with traffic only along one axis
     /// gets no controller, because there is no conflicting movement to hold.
     /// </summary>
-    public static int BuildAt(AIRoadGraph graph, IList<int> junctions, bool importedHousing = true,
-        int maxImportedHousingJunctions = 1)
+    public static int BuildAt(AIRoadGraph graph, IList<int> junctions, bool importedHousing = true)
     {
         if (graph == null || junctions == null || junctions.Count == 0) return 0;
 
         Transform root = GetOrCreateRoot(graph);
         int created = 0;
-        int importedJunctions = 0;
 
         for (int j = 0; j < junctions.Count; j++)
         {
             int junction = junctions[j];
             if (!graph.IsValidNode(junction)) continue;
 
-            // The imported retro housing is a 174k-triangle hero prop. Using it on
-            // every head would put millions of triangles into a phone frame, so it
-            // is reserved for the first junction; the rest use the cheap
-            // procedural head that carries the same three-lens signal state.
-            bool useImportedHousing = importedHousing && importedJunctions < Mathf.Max(0, maxImportedHousingJunctions);
+            // Every junction gets the imported signal: its baked LODs (the housing
+            // simplified to a third, then a tenth) keep a city of them affordable.
+            bool useImportedHousing = importedHousing;
             Vector3 junctionPosition = graph.GetNodePosition(junction);
             var approaches = CollectApproaches(graph, junction);
             if (approaches.Count < MinApproachesForSignal) continue;
@@ -171,7 +167,6 @@ public static class CityTrafficSignals
             // Staggered per junction so a straight run of signals does not show
             // the same phase at once, which reads as broken lights.
             controller.Configure(firstAxis, secondAxis, (junction % 4) * 3f);
-            if (useImportedHousing) importedJunctions++;
         }
 
         return created;

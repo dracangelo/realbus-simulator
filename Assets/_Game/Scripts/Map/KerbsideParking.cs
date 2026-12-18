@@ -87,7 +87,7 @@ public class KerbsideParking : MonoBehaviour
         {
             foreach (var entry in catalog.entries)
             {
-                if (entry == null || entry.prefab == null || entry.vehicleType != AIVehicleController.VehicleType.Car) continue;
+                if (entry == null || entry.prefab == null || entry.vehicleType != VehicleClass.Car) continue;
                 if (entry.triangles > maxModelTriangles) continue;
                 models.Add(entry);
                 pools.Add(new Stack<GameObject>());

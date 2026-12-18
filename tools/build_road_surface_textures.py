@@ -8,14 +8,15 @@ of a different width or lane count without doubling or misplacing lines.
 
 This script cuts the line-free band of asphalt out of each strip, makes the band
 tile seamlessly across the road (a cross-faded wrap, not a mirror, so patches
-do not reflect), and writes 1024x256 textures the asphalt shader samples in
-road space (along / across the ribbon):
+do not reflect), and writes 4:1 textures at the source's own resolution (the
+source width, so a 4K scan stays 4096 pixels across) that the asphalt shader
+samples in road space (along / across the ribbon):
 
   <Name>_Albedo.png   RGB albedo, A = smoothness (1 - roughness, or gloss)
   <Name>_Normal.png   tangent-space normal, plain RGB (imported linear)
 
 Concrete (Concrete020) and dirt (GroundForest003) are already seamless squares
-and are only resized. Run from the project root:
+and are kept at their native size. Run from the project root:
 
     python3 tools/build_road_surface_textures.py
 """
@@ -32,6 +33,7 @@ OUT = os.path.join(ROOT, "Assets", "_Game", "Resources", "RoadSurfaces")
 LOW = os.path.join(SRC, "low poly roads")
 WORN = os.path.join(SRC, "PBR Texture", "RoadCityWorn001", "CityStreetRoadAsphaltTwoLaneWorn001",
                     "CityStreetRoadAsphaltTwoLaneWorn001", "REGULAR", "3K")
+WORN_4K = os.path.join(SRC, "Cinematic roads pack", "Semicircular road", "Textures")
 FOREST = os.path.join(SRC, "PBR Texture", "GroundForest003", "GroundForest003", "REGULAR", "1K")
 
 # name: (albedo, normal, roughness-or-gloss, is_gloss, band rows [start, end) in source pixels)
@@ -51,11 +53,13 @@ STRIPS = {
         os.path.join(LOW, "Road Cracked single line 1 1k", "TexturesCom_Pavement_RoadCracked_1K_normal.tif"),
         os.path.join(LOW, "Road Cracked single line 1 1k", "TexturesCom_Pavement_RoadCracked_1K_roughness.tif"),
         False, (8, 248)),
+    # The 4K scan of the worn road (colour and normal); the pack ships its gloss
+    # map at 3K only, which is resized up to match - smoothness is low-frequency.
     "Asphalt_Worn": (
-        os.path.join(WORN, "CityStreetRoadAsphaltTwoLaneWorn001_COL_3K.jpg"),
-        os.path.join(WORN, "CityStreetRoadAsphaltTwoLaneWorn001_NRM_3K.jpg"),
+        os.path.join(WORN_4K, "CityStreetRoadAsphaltTwoLaneWorn001_COL_4K.jpg"),
+        os.path.join(WORN_4K, "CityStreetRoadAsphaltTwoLaneWorn001_NRM_4K.jpg"),
         os.path.join(WORN, "CityStreetRoadAsphaltTwoLaneWorn001_GLOSS_3K.jpg"),
-        True, (64, 748)),
+        True, (85, 997)),
 }
 
 SQUARES = {
@@ -76,9 +80,8 @@ SQUARES = {
 # (stones, ruts, clumps) and re-colour it toward murram.
 TINTS = {"Dirt": ((0.80, 0.52, 0.36), 0.82)}
 
-WIDTH, HEIGHT = 1024, 256
-SQUARE = 512
 FADE_FRACTION = 0.18
+MAX_SIZE = 4096  # the largest texture every target GPU (phones included) can sample
 
 
 def load(path, mode):
@@ -108,13 +111,15 @@ def seamless_band(array, start, end):
 def strip(name, albedo, normal, rough, is_gloss, band):
     start, end = band
     a = np.asarray(load(albedo, "RGB"))
-    scale = a.shape[1] / 1024.0
     n = np.asarray(load(normal, "RGB").resize((a.shape[1], a.shape[0]), Image.BICUBIC))
     r = np.asarray(load(rough, "L").resize((a.shape[1], a.shape[0]), Image.BICUBIC))
     smooth = r if is_gloss else 255 - r
     rgba = np.dstack([a, smooth])
-    write(name, seamless_band(rgba, start, end), seamless_band(n, start, end), (WIDTH, HEIGHT))
-    print(f"{name}: band {start}-{end} of {a.shape[0]} rows (scale {scale:.0f}x)")
+    # Native resolution: as wide as the source scan, a quarter of that across.
+    width = min(MAX_SIZE, a.shape[1])
+    size = (width, width // 4)
+    write(name, seamless_band(rgba, start, end), seamless_band(n, start, end), size)
+    print(f"{name}: band {start}-{end} of {a.shape[0]} rows -> {size[0]}x{size[1]}")
 
 
 def square(name, albedo, normal, rough, is_gloss):
@@ -128,8 +133,9 @@ def square(name, albedo, normal, rough, is_gloss):
         luminance = a @ np.array([0.299, 0.587, 0.114])
         lift = 1.35 * luminance[..., None] * np.array([tr, tg, tb])
         a = a * (1.0 - amount) + lift * amount
-    write(name, np.dstack([a, smooth]), n.astype(np.float64), (SQUARE, SQUARE))
-    print(f"{name}: {a.shape[1]}x{a.shape[0]} -> {SQUARE}")
+    side = min(MAX_SIZE, a.shape[1], a.shape[0])
+    write(name, np.dstack([a, smooth]), n.astype(np.float64), (side, side))
+    print(f"{name}: {a.shape[1]}x{a.shape[0]} -> {side}")
 
 
 def write(name, rgba, normal, size):

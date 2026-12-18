@@ -11,7 +11,7 @@ using UnityEngine;
 /// </summary>
 public static class RoadWidthPolicy
 {
-    /// <summary>Extra room around the widest traffic model, matching VehiclePool's default.</summary>
+    /// <summary>Extra room around the widest traffic model, matching TrafficManager.LaneWidthPadding.</summary>
     public const float ModelPaddingMeters = 0.55f;
 
     /// <summary>Upper bound for automatic widening; protects against a bad model measurement.</summary>
@@ -26,7 +26,7 @@ public static class RoadWidthPolicy
     /// <summary>
     /// Reads the traffic catalog once, before the road mesh is generated, and
     /// raises the lane floor to the widest model that pool can spawn. The same
-    /// measurement is reused by VehiclePool for the graph, so the painted lanes
+    /// measurement is reused by TrafficManager for the graph, so the painted lanes
     /// and the lane lines cannot disagree.
     /// </summary>
     public static void ConfigureFromTrafficCatalog()
@@ -40,7 +40,7 @@ public static class RoadWidthPolicy
         {
             var entry = catalog.entries[i];
             if (entry == null || entry.prefab == null) continue;
-            widest = Mathf.Max(widest, VehiclePool.MeasurePrefabSize(entry.prefab).x);
+            widest = Mathf.Max(widest, TrafficManager.MeasurePrefabSize(entry.prefab).x);
         }
 
         if (widest > 0f)

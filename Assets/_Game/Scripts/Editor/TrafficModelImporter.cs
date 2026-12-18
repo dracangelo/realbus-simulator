@@ -37,6 +37,8 @@ public static class TrafficModelImporter
     const string Output = "Assets/_Game/Resources/TrafficGenerated";
     const string MaterialFolder = Output + "/Materials";
     const string CatalogPath = "Assets/_Game/Resources/TrafficCatalog.asset";
+    /// <summary>The bus bodies the wiring generator built for the drivable buses.</summary>
+    const string BusVisuals = "Assets/_Game/Generated/Models/Buses";
 
     /// <summary>Above this, a model is kept but down-weighted: traffic must stay cheap.</summary>
     const int DenseModelTriangles = 60000;
@@ -78,6 +80,10 @@ public static class TrafficModelImporter
             TrafficCatalog.Entry entry = BuildEntry(path);
             if (entry != null) entries.Add(entry);
         }
+        int buses = AddGeneratedBuses(entries);
+        if (buses == 0)
+            Debug.LogError($"[Traffic] No generated bus models under '{BusVisuals}': route and depot buses need them. " +
+                "Run Tools > RealBus > Build Everything so the buses are wired first.");
 
         // A slot with a null material renders as the error material; failing the build
         // loudly is better than exporting another untextured pack silently.
@@ -123,7 +129,75 @@ public static class TrafficModelImporter
         DateTime builtAt = File.GetLastWriteTimeUtc(CatalogPath);
         foreach (string path in sources)
             if (File.GetLastWriteTimeUtc(path) > builtAt) return true;
+        if (Directory.Exists(BusVisuals))
+            foreach (string path in Directory.GetFiles(BusVisuals, "*_Visual.prefab"))
+                if (File.GetLastWriteTimeUtc(path) > builtAt) return true;
         return false;
+    }
+
+    /// <summary>
+    /// Adds the generated bus models (the ones the player drives, already scaled,
+    /// grounded and textured) as full-size traffic buses for the route and depot
+    /// services. Each gets the same single body box as a car. Returns how many.
+    /// </summary>
+    static int AddGeneratedBuses(List<TrafficCatalog.Entry> entries)
+    {
+        if (!AssetDatabase.IsValidFolder(BusVisuals)) return 0;
+        int added = 0;
+        var paths = new List<string>();
+        foreach (string guid in AssetDatabase.FindAssets("t:Prefab", new[] { BusVisuals }))
+            paths.Add(AssetDatabase.GUIDToAssetPath(guid));
+        paths.Sort(StringComparer.Ordinal);
+        foreach (string path in paths)
+        {
+            string stem = Path.GetFileNameWithoutExtension(path);
+            if (!stem.EndsWith("_Visual", StringComparison.Ordinal)) continue;
+            stem = stem.Substring(0, stem.Length - "_Visual".Length);
+            if (!TrafficModelRules.IsRealisticFleetBus(stem))
+            {
+                Debug.Log($"[Traffic] Left '{stem}' off the bus routes: not a realistic service bus.");
+                continue;
+            }
+            var visual = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            if (visual == null) continue;
+
+            var root = new GameObject(stem + "_RouteBus");
+            try
+            {
+                var body = (GameObject)PrefabUtility.InstantiatePrefab(visual, root.transform);
+                Strip(body);
+                Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+                if (renderers.Length == 0) continue;
+                Bounds bounds = BoundsOf(renderers);
+                float length = TrafficModelRules.LengthOf(bounds.size);
+                if (length < TrafficCatalog.FullSizeBusMeters)
+                {
+                    Debug.LogWarning($"[Traffic] '{stem}' is only {length:F1} m long; left off the bus routes.");
+                    continue;
+                }
+                var box = root.AddComponent<BoxCollider>();
+                box.center = new Vector3(bounds.center.x, bounds.size.y * .5f, bounds.center.z);
+                box.size = new Vector3(bounds.size.x * .94f, bounds.size.y * .96f, bounds.size.z * .96f);
+
+                int triangles = CountTriangles(root);
+                var prefab = PrefabUtility.SaveAsPrefabAsset(root, $"{Output}/{stem}_RouteBus.prefab");
+                if (prefab == null) continue;
+                entries.Add(new TrafficCatalog.Entry
+                {
+                    prefab = prefab,
+                    vehicleType = VehicleClass.Bus,
+                    displayName = visual.name.Replace(" Visual", ""),
+                    lengthMeters = length,
+                    bounds = bounds,
+                    triangles = triangles,
+                    weight = TrafficModelRules.PoolWeight(VehicleClass.Bus, triangles)
+                });
+                added++;
+                Debug.Log($"[Traffic] {stem} -> route bus, length {length:F1} m, {triangles} triangles");
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+        return added;
     }
 
     static List<string> FindSourceModels(bool logSkips = true)
@@ -159,7 +233,7 @@ public static class TrafficModelImporter
         }
 
         string modelName = Path.GetFileNameWithoutExtension(path);
-        AIVehicleController.VehicleType type = TrafficModelRules.ClassifyModel(modelName);
+        VehicleClass type = TrafficModelRules.ClassifyModel(modelName);
         string guid = AssetDatabase.AssetPathToGUID(path);
         string stem = $"{Sanitise(modelName)}_{(guid.Length >= 8 ? guid.Substring(0, 8) : guid)}";
 
@@ -220,6 +294,7 @@ public static class TrafficModelImporter
 
             ApplyMaterials(root, renderers, type, modelName, path);
 
+            ImportedLodBaker.BakeForPrefab(root, $"{Output}/{stem}.prefab", ImportedLodBaker.Kind.Vehicle);
             var prefab = PrefabUtility.SaveAsPrefabAsset(root, $"{Output}/{stem}.prefab");
             Debug.Log($"[Traffic] {modelName} -> {type}, length {TrafficModelRules.LengthOf(bounds.size):F1} m, {triangles} triangles, " +
                 $"facing {(facing < 0 ? "turned to +Z" : facing > 0 ? "already +Z" : "unknown, left as authored")} ({facingDetail}), " +
@@ -267,7 +342,7 @@ public static class TrafficModelImporter
     /// For the Stylized Vehicles pack the source material is in a sibling Materials folder;
     /// that authored material already carries the texture atlas so it is preferred over
     /// any embedded material that arrives without a texture.</summary>
-    static void ApplyMaterials(GameObject root, Renderer[] renderers, AIVehicleController.VehicleType type, string modelName, string sourcePath = null)
+    static void ApplyMaterials(GameObject root, Renderer[] renderers, VehicleClass type, string modelName, string sourcePath = null)
     {
         Shader target = BuiltInShaders.Lit;
 
@@ -338,7 +413,7 @@ public static class TrafficModelImporter
         }
     }
 
-    static Material Convert(Material original, Shader target, AIVehicleController.VehicleType type, string stem, int index)
+    static Material Convert(Material original, Shader target, VehicleClass type, string stem, int index)
     {
         var material = original != null ? new Material(original) : new Material(target);
         if (original == null) material.shader = target;
@@ -433,15 +508,15 @@ public static class TrafficModelImporter
     }
 
     /// <summary>Deterministic body colour for a model, so a pack without textures still has a palette.</summary>
-    static Color PaintFor(AIVehicleController.VehicleType type, string stem)
+    static Color PaintFor(VehicleClass type, string stem)
     {
         Color[] palette =
         {
             new Color(.72f, .74f, .78f), new Color(.16f, .18f, .22f), new Color(.62f, .18f, .16f),
             new Color(.15f, .32f, .55f), new Color(.85f, .86f, .88f), new Color(.22f, .42f, .28f)
         };
-        if (type == AIVehicleController.VehicleType.Bus) return new Color(.88f, .86f, .82f);
-        if (type == AIVehicleController.VehicleType.Emergency) return new Color(.86f, .16f, .14f);
+        if (type == VehicleClass.Bus) return new Color(.88f, .86f, .82f);
+        if (type == VehicleClass.Emergency) return new Color(.86f, .16f, .14f);
         int hash = 17;
         for (int i = 0; i < stem.Length; i++) hash = unchecked(hash * 31 + stem[i]);
         return palette[Mathf.Abs(hash) % palette.Length];

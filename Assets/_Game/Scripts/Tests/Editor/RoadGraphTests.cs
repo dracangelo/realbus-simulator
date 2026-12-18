@@ -233,7 +233,7 @@ public class RoadGraphTests
     }
 
     [Test]
-    public void TrafficParticipant_PlayerBus_UsesConfiguredBodySize()
+    public void RoadUser_PlayerBus_UsesConfiguredBodySize()
     {
         var go = new GameObject("Player bus dimensions");
         try
@@ -241,7 +241,7 @@ public class RoadGraphTests
             var bus = go.AddComponent<BusController>();
             bus.vehicleLength = 18f;
             bus.vehicleWidth = 2.62f;
-            var participant = go.GetComponent<TrafficParticipant>();
+            var participant = go.GetComponent<RoadUser>();
             Assert.That(participant, Is.Not.Null);
             participant.RefreshOwner();
 
@@ -606,67 +606,5 @@ public class RoadGraphTests
         Object.DestroyImmediate(root);
         Object.DestroyImmediate(a.gameObject);
         Object.DestroyImmediate(b.gameObject);
-    }
-
-    [Test]
-    public void AIVehicleController_OvertakeDecisionRequiresASlowerLeaderAndAClearLane()
-    {
-        Assert.That(AIVehicleController.ShouldStartOvertake(50f, 20f, 18f, 9f, true), Is.True);
-        Assert.That(AIVehicleController.ShouldStartOvertake(50f, 20f, 18f, 9f, false), Is.False,
-            "a single-lane link has nowhere to pass");
-        Assert.That(AIVehicleController.ShouldStartOvertake(50f, 48f, 18f, 9f, true), Is.False,
-            "do not pull out for a leader that is already keeping up");
-        Assert.That(AIVehicleController.ShouldStartOvertake(50f, 0f, 60f, 9f, true), Is.False,
-            "a leader sixty metres ahead is not a pass yet");
-    }
-
-    [Test]
-    public void AIVehicleController_OvertakeSpeedIsQuickButNeverOverTheLimit()
-    {
-        Assert.That(AIVehicleController.OvertakeSpeedKmh(50f, 0f), Is.EqualTo(24f).Within(.01f));
-        Assert.That(AIVehicleController.OvertakeSpeedKmh(50f, 30f), Is.EqualTo(42f).Within(.01f));
-        Assert.That(AIVehicleController.OvertakeSpeedKmh(30f, 0f), Is.EqualTo(24f).Within(.01f),
-            "the pass still respects a low road limit");
-        Assert.That(AIVehicleController.OvertakeSpeedKmh(80f, 50f), Is.EqualTo(62f).Within(.01f));
-        Assert.That(AIVehicleController.OvertakeSpeedKmh(80f, 75f), Is.EqualTo(80f).Within(.01f),
-            "a pass must not clamp below the leader when the limit is generous");
-    }
-
-    [Test]
-    public void AIVehicleController_LaneChangeCrossesAWidenedLaneInFiniteTime()
-    {
-        float quarter = AIVehicleController.StepLaneChange(0f, 4.32f, 3f, .25f);
-        float half = AIVehicleController.StepLaneChange(quarter, 4.32f, 3f, .5f);
-        float done = AIVehicleController.StepLaneChange(half, 4.32f, 3f, 1f);
-
-        Assert.That(quarter, Is.EqualTo(.75f).Within(.01f));
-        Assert.That(half, Is.EqualTo(2.25f).Within(.01f));
-        Assert.That(done, Is.EqualTo(4.32f).Within(.01f),
-            "a 4.32 m lane change should complete in about 1.4 s at 3 m/s");
-        Assert.That(AIVehicleController.StepLaneChange(4.32f, 0f, 3f, .25f),
-            Is.EqualTo(3.57f).Within(.01f), "returning to lane must also ease, not snap");
-    }
-
-    [Test]
-    public void TrafficParticipant_LateralClearanceUsesBothBodyWidths()
-    {
-        var self = new GameObject("self");
-        var other = new GameObject("other");
-        try
-        {
-            self.AddComponent<TrafficParticipant>().width = 3.77f;
-            other.AddComponent<TrafficParticipant>().width = 1.8f;
-            other.transform.position = new Vector3(3f, 0f, 0f);
-            Assert.That(TrafficParticipant.IsLateralClear(self.transform, other.transform), Is.False,
-                "a wide body still overlaps its own lane at 3 m of separation");
-            other.transform.position = new Vector3(3.2f, 0f, 0f);
-            Assert.That(TrafficParticipant.IsLateralClear(self.transform, other.transform), Is.True,
-                "once both full widths and the mirror gap clear, the pass can release the target");
-        }
-        finally
-        {
-            Object.DestroyImmediate(self);
-            Object.DestroyImmediate(other);
-        }
     }
 }

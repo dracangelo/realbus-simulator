@@ -370,24 +370,15 @@ public static class NewModelPackImporter
             model.transform.localPosition -= new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
             bounds = LocalBounds(root);
             int triangles = TriangleCount(root);
-            if (SceneryLodPolicy.NeedsLod(triangles, SceneryLodPolicy.PropLodTriangleThreshold))
-            {
-                SceneryLodBuilder.Attach(root, bounds, SceneryLodPolicy.PropLod1ScreenHeight,
-                    SceneryLodPolicy.PropLod2ScreenHeight, new Color(.25f, .26f, .27f), castShadows: false);
-                // The proxy material above is a DontSave runtime object and cannot
-                // be serialised into the prefab. Bind the saved housing material so
-                // the LOD levels remain visible instead of reference-null.
-                var proxyMaterial = AssetDatabase.LoadAssetAtPath<Material>(
-                    $"{TrafficLightMaterialOutput}/TrafficLightModel_0.mat");
-                SceneryLodBuilder.AssignProxyMaterials(root, proxyMaterial);
-            }
+            // Real levels from the housing itself, so every junction can carry it.
+            ImportedLodBaker.BakeForPrefab(root, TrafficLightPrefab, ImportedLodBaker.Kind.Prop);
             var prefab = PrefabUtility.SaveAsPrefabAsset(root, TrafficLightPrefab);
             if (prefab != null)
             {
                 usedPrefabs.Add(TrafficLightPrefab);
                 report.AppendLine($"- **TrafficLightModel** — `{TrafficLightPrefab}`; " +
                                   $"{bounds.size.x:F2}×{bounds.size.y:F2}×{bounds.size.z:F2} m, " +
-                                  $"{triangles} tris, {counts.before}→{counts.after} renderers, LOD group added");
+                                  $"{triangles} tris, {counts.before}→{counts.after} renderers, baked LODs");
             }
         }
         finally { Object.DestroyImmediate(root); }
@@ -535,6 +526,7 @@ public static class NewModelPackImporter
                 collider.isTrigger = false;
             }
 
+            ImportedLodBaker.BakeForPrefab(root, prefabPath, ImportedLodBaker.Kind.Prop);
             var prefab = PrefabUtility.SaveAsPrefabAsset(root, prefabPath);
             result.prefab = prefab;
             result.bounds = bounds;

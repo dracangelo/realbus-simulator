@@ -51,7 +51,7 @@ public static class RealismRules
     /// <see cref="DailyDensity"/> only scales the two rush-hour humps, so every
     /// hour outside them used the same baseline. That meant 03:00 and 13:00 had
     /// the same number of cars. This profile adds the missing day/night shape:
-    /// a quiet night, a broad daytime flow, and two commuter peaks. VehiclePool
+    /// a quiet night, a broad daytime flow, and two commuter peaks. TrafficManager
     /// maps it between its minimum and maximum active fractions.
     /// </summary>
     public static float DailyTrafficVolume(float minutes, float morning = 450f,

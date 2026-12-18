@@ -18,14 +18,14 @@ public static class TrafficModelRules
     public const int FullWeightTriangleBudget = 9000;
 
     /// <summary>Length in metres a class of traffic vehicle is scaled to.</summary>
-    public static float TargetLengthMeters(AIVehicleController.VehicleType type)
+    public static float TargetLengthMeters(VehicleClass type)
     {
         switch (type)
         {
-            case AIVehicleController.VehicleType.Motorcycle: return 2.1f;
-            case AIVehicleController.VehicleType.Truck:      return 6.4f;
-            case AIVehicleController.VehicleType.Bus:        return 8.5f;
-            case AIVehicleController.VehicleType.Emergency:  return 6.2f;
+            case VehicleClass.Motorcycle: return 2.1f;
+            case VehicleClass.Truck:      return 6.4f;
+            case VehicleClass.Bus:        return 8.5f;
+            case VehicleClass.Emergency:  return 6.2f;
             default:                                         return 4.5f;
         }
     }
@@ -37,14 +37,14 @@ public static class TrafficModelRules
     /// push every lane in the city past the drawn tarmac, where the kerb rail then
     /// shoved each car sideways, frame after frame.
     /// </summary>
-    public static float MaxWidthMeters(AIVehicleController.VehicleType type)
+    public static float MaxWidthMeters(VehicleClass type)
     {
         switch (type)
         {
-            case AIVehicleController.VehicleType.Motorcycle: return .9f;
-            case AIVehicleController.VehicleType.Truck:      return 2.5f;
-            case AIVehicleController.VehicleType.Bus:        return 2.5f;
-            case AIVehicleController.VehicleType.Emergency:  return 2.3f;
+            case VehicleClass.Motorcycle: return .9f;
+            case VehicleClass.Truck:      return 2.5f;
+            case VehicleClass.Bus:        return 2.5f;
+            case VehicleClass.Emergency:  return 2.3f;
             default:                                         return 2.1f;
         }
     }
@@ -55,7 +55,7 @@ public static class TrafficModelRules
     /// width decides, and the model keeps its own proportions at a shorter length
     /// (a van-shaped "microbus" becomes a matatu, not a three-metre-wide bus).
     /// </summary>
-    public static float NormalisingScale(Vector3 size, AIVehicleController.VehicleType type)
+    public static float NormalisingScale(Vector3 size, VehicleClass type)
     {
         float length = Mathf.Max(.01f, LengthOf(size));
         float width = Mathf.Max(.01f, Mathf.Min(Mathf.Abs(size.x), Mathf.Abs(size.z)));
@@ -68,6 +68,17 @@ public static class TrafficModelRules
     /// reads as a breakdown, not as moving traffic. These are matched on the file
     /// name because that is all the importer knows before it has loaded the model.
     /// </summary>
+    /// <summary>
+    /// Whether a generated bus model looks like a real service bus. A toy or cartoon
+    /// bus is not; the player may still pick one, but it never works a route.
+    /// </summary>
+    public static bool IsRealisticFleetBus(string modelName)
+    {
+        string name = string.IsNullOrWhiteSpace(modelName) ? string.Empty : modelName.ToLowerInvariant();
+        // "Cito Citybus" is Tayo, a cartoon bus with a face; the toy bus is a toy.
+        return name.Length > 0 && !Contains(name, "toy", "tayo", "cito") && IsDrivableTrafficModel(name);
+    }
+
     public static bool IsDrivableTrafficModel(string modelName)
     {
         string name = string.IsNullOrWhiteSpace(modelName) ? string.Empty : modelName.ToLowerInvariant();
@@ -78,14 +89,14 @@ public static class TrafficModelRules
     /// The class a model name implies, matched on the words vehicle packs actually
     /// use in their file names.
     /// </summary>
-    public static AIVehicleController.VehicleType ClassifyModel(string modelName)
+    public static VehicleClass ClassifyModel(string modelName)
     {
         string name = string.IsNullOrWhiteSpace(modelName) ? string.Empty : modelName.ToLowerInvariant();
-        if (Contains(name, "motorcycle", "motorbike", "bike", "scooter", "moped", "boda")) return AIVehicleController.VehicleType.Motorcycle;
-        if (Contains(name, "ambulance", "fire", "police", "rescue", "paramedic")) return AIVehicleController.VehicleType.Emergency;
-        if (Contains(name, "microbus", "minibus", "matatu", "coach", "bus", "shuttle")) return AIVehicleController.VehicleType.Bus;
-        if (Contains(name, "van", "pickup", "truck", "lorry", "scania", "cargo", "lorry", "transit")) return AIVehicleController.VehicleType.Truck;
-        return AIVehicleController.VehicleType.Car;
+        if (Contains(name, "motorcycle", "motorbike", "bike", "scooter", "moped", "boda")) return VehicleClass.Motorcycle;
+        if (Contains(name, "ambulance", "fire", "police", "rescue", "paramedic")) return VehicleClass.Emergency;
+        if (Contains(name, "microbus", "minibus", "matatu", "coach", "bus", "shuttle")) return VehicleClass.Bus;
+        if (Contains(name, "van", "pickup", "truck", "lorry", "scania", "cargo", "lorry", "transit")) return VehicleClass.Truck;
+        return VehicleClass.Car;
     }
 
     /// <summary>
@@ -93,15 +104,15 @@ public static class TrafficModelRules
     /// rather than excluded, so a heavy model still appears in the city without
     /// deciding the frame budget on its own.
     /// </summary>
-    public static float PoolWeight(AIVehicleController.VehicleType type, int triangles)
+    public static float PoolWeight(VehicleClass type, int triangles)
     {
         float classWeight;
         switch (type)
         {
-            case AIVehicleController.VehicleType.Truck:      classWeight = 0.55f; break;
-            case AIVehicleController.VehicleType.Bus:        classWeight = 0.30f; break;
-            case AIVehicleController.VehicleType.Motorcycle: classWeight = 0.30f; break;
-            case AIVehicleController.VehicleType.Emergency:  classWeight = 0.07f; break;
+            case VehicleClass.Truck:      classWeight = 0.55f; break;
+            case VehicleClass.Bus:        classWeight = 0.30f; break;
+            case VehicleClass.Motorcycle: classWeight = 0.30f; break;
+            case VehicleClass.Emergency:  classWeight = 0.07f; break;
             default:                                        classWeight = 1.00f; break;
         }
 

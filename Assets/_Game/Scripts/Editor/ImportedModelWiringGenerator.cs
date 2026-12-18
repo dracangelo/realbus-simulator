@@ -270,6 +270,7 @@ public static class ImportedModelWiringGenerator
             return WiredBusResult.Failed("No renderable mesh was found.");
         }
 
+        ImportedLodBaker.BakeForPrefab(visualRoot, visualPath, ImportedLodBaker.Kind.Vehicle);
         PrefabUtility.SaveAsPrefabAsset(visualRoot, visualPath);
         UnityEngine.Object.DestroyImmediate(visualRoot);
         GameObject visualPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(visualPath);
@@ -383,6 +384,7 @@ public static class ImportedModelWiringGenerator
         BoxCollider collider = root.AddComponent<BoxCollider>();
         collider.center = bounds.center;
         collider.size = new Vector3(Mathf.Max(0.08f, bounds.size.x), Mathf.Max(0.08f, bounds.size.y), Mathf.Max(0.08f, bounds.size.z));
+        ImportedLodBaker.BakeForPrefab(root, output, ImportedLodBaker.Kind.Prop);
         PrefabUtility.SaveAsPrefabAsset(root, output);
         UnityEngine.Object.DestroyImmediate(root);
         message = string.Empty;
@@ -419,6 +421,7 @@ public static class ImportedModelWiringGenerator
         // act as a solid wall. RuntimeGasStationSpawner also forces every imported
         // station collider to a trigger so the two legacy prefabs behave the same.
         collider.isTrigger = true;
+        ImportedLodBaker.BakeForPrefab(root, output, ImportedLodBaker.Kind.Building);
         PrefabUtility.SaveAsPrefabAsset(root, output);
         UnityEngine.Object.DestroyImmediate(root);
         message = string.Empty;
@@ -471,6 +474,7 @@ public static class ImportedModelWiringGenerator
         roadBounds = GetBounds(root);
         model.transform.localPosition += new Vector3(-roadBounds.center.x, -roadBounds.min.y, -roadBounds.center.z);
 
+        ImportedLodBaker.BakeForPrefab(root, output, ImportedLodBaker.Kind.Building);
         PrefabUtility.SaveAsPrefabAsset(root, output);
         UnityEngine.Object.DestroyImmediate(root);
         UnityEngine.Object.DestroyImmediate(sourceInstance);
@@ -497,6 +501,7 @@ public static class ImportedModelWiringGenerator
         BoxCollider collider = root.AddComponent<BoxCollider>();
         collider.center = bounds.center;
         collider.size = new Vector3(Mathf.Max(0.2f, bounds.size.x), Mathf.Max(0.1f, bounds.size.y), Mathf.Max(0.2f, bounds.size.z));
+        ImportedLodBaker.BakeForPrefab(root, output, ImportedLodBaker.Kind.Prop);
         PrefabUtility.SaveAsPrefabAsset(root, output);
         UnityEngine.Object.DestroyImmediate(root);
         message = string.Empty;

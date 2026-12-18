@@ -28,8 +28,10 @@ public class RoadSurfaceTextureImport : AssetPostprocessor
         importer.mipmapEnabled = true;
         importer.anisoLevel = 8;
         importer.filterMode = FilterMode.Trilinear;
-        importer.maxTextureSize = 1024;
-        importer.textureCompression = TextureImporterCompression.Compressed;
+        // Native size (the generator writes each surface at its source resolution).
+        importer.maxTextureSize = ImportedTextureResolution.MaxSize;
+        importer.textureCompression = TextureImporterCompression.CompressedHQ;
+        importer.crunchedCompression = false;
         importer.isReadable = false;
     }
 }

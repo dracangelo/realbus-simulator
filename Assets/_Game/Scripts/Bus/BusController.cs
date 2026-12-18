@@ -3,7 +3,7 @@ using UnityEngine.InputSystem;
 using System.Collections.Generic;
 
 [RequireComponent(typeof(Rigidbody))]
-[RequireComponent(typeof(TrafficParticipant))]
+[RequireComponent(typeof(RoadUser))]
 public class BusController : MonoBehaviour
 {
     [Header("Steering")]
@@ -217,8 +217,8 @@ public class BusController : MonoBehaviour
     {
         // The player's bus has to be visible to the same perception rules as AI
         // traffic, or cars only react to each other and drive straight through it.
-        if (!TryGetComponent(out TrafficParticipant participant))
-            participant = gameObject.AddComponent<TrafficParticipant>();
+        if (!TryGetComponent(out RoadUser participant))
+            participant = gameObject.AddComponent<RoadUser>();
         participant.RefreshOwner();
     }
 
@@ -1058,7 +1058,7 @@ public class BusController : MonoBehaviour
 
         // The participant caches the bus's body size. Refresh it after the spec
         // changes so following and passing rules use the real model.
-        if (TryGetComponent(out TrafficParticipant participant))
+        if (TryGetComponent(out RoadUser participant))
             participant.RefreshOwner();
 
         if (rb == null)

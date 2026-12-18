@@ -59,6 +59,16 @@ public class OsmTrafficSignalSpawner : MonoBehaviour
     static bool attemptedImportedSignal;
     static Material poleMaterial;
 
+    static bool reportedMissingHousing;
+
+    static void ReportMissingHousing()
+    {
+        if (reportedMissingHousing) return;
+        reportedMissingHousing = true;
+        Debug.LogError($"[Signals] No traffic-light model at Resources/{ImportedSignalResourcePath}, so signals have no head. " +
+            "Run Tools > RealBus > Build Everything to build it from Assets/unity models/traffic lights.");
+    }
+
     static GameObject LoadImportedSignal()
     {
         if (attemptedImportedSignal) return importedSignalPrefab;
@@ -74,8 +84,8 @@ public class OsmTrafficSignalSpawner : MonoBehaviour
     /// Builds one signal head. <paramref name="lateralOffset"/> is where the pole
     /// and housing sit beside the stop line: positive is the driver's left, which
     /// is the kerb on a left-hand-drive-side country. Junction signals pass a
-    /// mirrored value there, and build mode turns the imported housing off for
-    /// cheap procedural heads.
+    /// mirrored value there. With <paramref name="importedHousing"/> off (logic-only
+    /// tests) the signal has no visible head at all.
     /// </summary>
     public static TrafficLight CreateSignal(Transform parent, Vector3 position, Quaternion rotation, float phase,
         float lateralOffset, bool importedHousing)
@@ -120,19 +130,11 @@ public class OsmTrafficSignalSpawner : MonoBehaviour
                 lenses[i] = lens.GetComponent<Renderer>();
             }
         }
-        else
+        else if (importedHousing)
         {
-            // Procedural fallback when the pack has not been imported yet. Keeps the
-            // old placement so a missing optional pack cannot break a signal node.
-            for (int i = 0; i < 3; i++)
-            {
-                var lens = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                DestroyComponent(lens.GetComponent<Collider>());
-                lens.transform.SetParent(root.transform, false);
-                lens.transform.localPosition = new Vector3(lateralOffset, 4f - i * 0.6f, 0f);
-                lens.transform.localScale = Vector3.one * 0.45f;
-                lenses[i] = lens.GetComponent<Renderer>();
-            }
+            // No made-up head: the junction still controls traffic, but the missing
+            // model is reported so the pack gets built.
+            ReportMissingHousing();
         }
 
         light.redLight = lenses[0]; light.amberLight = lenses[1]; light.greenLight = lenses[2];

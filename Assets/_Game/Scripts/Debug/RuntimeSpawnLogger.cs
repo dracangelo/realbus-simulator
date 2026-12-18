@@ -43,21 +43,18 @@ public class RuntimeSpawnLogger : MonoBehaviour
 
         var passengerManager = FindAnyObjectByType<PassengerManager>();
         var passengerSpawner = FindAnyObjectByType<PassengerSpawner>();
-        var vehiclePool = FindAnyObjectByType<VehiclePool>();
+        var traffic = TrafficManager.Instance;
         var pedestrianSpawner = FindAnyObjectByType<PedestrianSpawner>();
         // Report the graph traffic actually uses. FindAnyObjectByType can return
         // the depot's eight-node private circuit even when the city pool is bound
         // to a 14,000-node public graph.
-        var roadGraph = vehiclePool != null && vehiclePool.roadGraph != null
-            ? vehiclePool.roadGraph
+        var roadGraph = traffic != null && traffic.roadGraph != null
+            ? traffic.roadGraph
             : AIRoadGraph.FindCityGraph();
 
         string trafficSummary = "n/a";
-        if (vehiclePool != null)
-        {
-            vehiclePool.GetTierCounts(out int full, out int spline, out int dormant, out int densityEnabled);
-            trafficSummary = $"full={full}/{vehiclePool.maxFullAiVehicles}, spline={spline}, dormant={dormant}, density={densityEnabled}/{vehiclePool.GetPoolCount()}";
-        }
+        if (traffic != null)
+            trafficSummary = $"active={traffic.ActiveCount}/{traffic.DensityTarget}, physical={traffic.PhysicalCount}/{traffic.physicsBudget}, pool={traffic.PoolCreated}/{traffic.poolSize}";
 
         Debug.Log(
             "[RuntimeSpawnLogger] " +

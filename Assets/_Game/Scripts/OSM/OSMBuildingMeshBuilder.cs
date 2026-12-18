@@ -140,12 +140,9 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
     bool loggedDepotOverlap;
 
     [Header("Imported building models")]
-    [Tooltip("Chance of trying an imported model first for a mapped footprint. A failed fit or exhausted budget falls back to a generated building.")]
-    [Range(0f, 1f)] public float importedMappedBuildingChance = 1f;
-    [Tooltip("Most downloaded models allowed on mapped footprints at once. Zero keeps mapped buildings procedural.")]
-    [Min(0)] public int maxImportedMappedBuildings = 120;
-    [Tooltip("Triangle budget for downloaded models on mapped footprints. The rest of the mapped city falls back to extruded meshes.")]
-    [Min(0)] public int importedMappedTriangleBudget = 4000000;
+    // Every mapped footprint is drawn with the imported model that fits it best
+    // (ImportedBuildingFit). Their baked LODs and distance culling keep the cost
+    // down; there is no generated-building fallback and no model budget.
 
     BuildingCatalog importedCatalog;
     readonly Dictionary<GameObject, int> mappedImportedCosts = new Dictionary<GameObject, int>();
@@ -725,21 +722,34 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
     }
 
     /// <summary>
-    /// Mapped buildings normally become an extruded mesh on their real footprint.
-    /// With a downloaded catalog available, the builder tries a textured prefab
-    /// first and falls back to the generated mesh when no model fits or the model
-    /// budget is full. Placement still comes from map data.
+    /// A mapped building is the imported model that best fits its real footprint,
+    /// facing the nearest street. With no catalog, or a footprint too small for any
+    /// model, nothing is built: a generated box would not look like a building.
     /// </summary>
     GameObject CreateMappedBuildingObject(BuildingRecord record)
     {
         if (TryCreateImportedMappedBuilding(record, out GameObject imported)) return imported;
-        return CreateBuildingObject(record);
+        unbuiltFootprints++;
+        return null;
     }
+
+    int unbuiltFootprints;
+    bool reportedMissingCatalog;
+    /// <summary>Mapped footprints left empty: too small for any model, or every fit overlapped a road.</summary>
+    public int UnbuiltFootprints => unbuiltFootprints;
 
     bool TryCreateImportedMappedBuilding(BuildingRecord record, out GameObject instance)
     {
         instance = null;
-        if (!ShouldTryImportedMapped(record)) return false;
+        EnsureImportedCatalog();
+        if (importedCatalog == null || importedCatalog.entries == null || importedCatalog.entries.Length == 0)
+        {
+            if (!reportedMissingCatalog)
+                Debug.LogError("[Buildings] No imported building catalog, so mapped buildings are not drawn. " +
+                    "Run Tools > RealBus > Build Everything to build it from Assets/unity models/buildings.");
+            reportedMissingCatalog = true;
+            return false;
+        }
         if (!TryFootprintFrame(record.footprint, out Vector3 center, out _, out Vector3 across, out float width, out float depth))
             return false;
 
@@ -747,27 +757,25 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
         // side of the mapped footprint.
         across = FaceNearestRoad(center, across);
         var entries = importedCatalog.entries;
-        int start = (int)(MixId(record.id * 31L + 7L) % (uint)entries.Length);
-        for (int i = 0; i < entries.Length; i++)
+        List<ImportedBuildingFit.Fit> fits = ImportedBuildingFit.Rank(entries, width, depth, record.height, MixId(record.id * 31L + 7L));
+        // The best fits first; a fit that would stand on the road is skipped for the next.
+        for (int i = 0; i < fits.Count && i < 8; i++)
         {
-            var entry = entries[(start + i) % entries.Length];
-            if (entry == null || entry.prefab == null) continue;
-            int cost = Mathf.Max(0, entry.triangles);
-            if (importedMappedTriangles + cost > importedMappedTriangleBudget) continue;
-            if (!TryFitMappedBuilding(entry.bounds, width, depth, record.height, out float scale)) continue;
-
-            float modelDepth = entry.bounds.size.z * scale;
+            var entry = entries[fits[i].index];
+            Vector3 scale = fits[i].scale;
+            float modelDepth = entry.bounds.size.z * scale.z;
             Vector3 placedCenter = center + across * ((depth - modelDepth) * .5f);
             placedCenter.y = center.y;
             Quaternion rotation = Quaternion.LookRotation(across, Vector3.up);
             var model = CreateImportedBuilding(entry, placedCenter, rotation, scale, record.id, false);
             if (model == null) continue;
 
+            int cost = Mathf.Max(0, entry.triangles);
             model.name = $"Building_{record.label}_{record.id}";
             mappedImportedCosts[model] = cost;
             if (importedMappedCount == 0)
                 Debug.Log($"[Buildings] First mapped imported building '{entry.sourceName}' on {record.label} footprint {record.id} " +
-                    $"({record.footprint.Count} points, {width:F1}x{depth:F1} m, scale {scale:F2}).");
+                    $"({record.footprint.Count} points, {width:F1}x{depth:F1} m, scale {scale.x:F2}/{scale.y:F2}/{scale.z:F2}).");
             importedMappedCount++;
             importedMappedTriangles += cost;
             instance = model;
@@ -780,16 +788,6 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
     {
         if (importedCatalog == null)
             importedCatalog = Resources.Load<BuildingCatalog>("BuildingCatalog");
-    }
-
-    bool ShouldTryImportedMapped(BuildingRecord record)
-    {
-        EnsureImportedCatalog();
-        if (importedCatalog == null || importedCatalog.entries == null || importedCatalog.entries.Length == 0) return false;
-        if (importedMappedBuildingChance <= 0f || maxImportedMappedBuildings <= 0 || importedMappedTriangleBudget <= 0) return false;
-        if (importedMappedCount >= maxImportedMappedBuildings) return false;
-        uint roll = MixId(record.id) % 1000u;
-        return roll < (uint)Mathf.RoundToInt(Mathf.Clamp01(importedMappedBuildingChance) * 1000f);
     }
 
     /// <summary>
@@ -843,21 +841,6 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
         center = along * ((minAlong + maxAlong) * .5f) + across * ((minAcross + maxAcross) * .5f);
         center.y = baseY;
         return true;
-    }
-
-    public static bool TryFitMappedBuilding(Bounds bounds, float footprintWidth, float footprintDepth,
-        float targetHeight, out float scale)
-    {
-        scale = 0f;
-        Vector3 size = bounds.size;
-        if (size.x <= .01f || size.y <= .01f || size.z <= .01f) return false;
-        if (footprintWidth <= .5f || footprintDepth <= .5f) return false;
-
-        scale = Mathf.Min(footprintWidth / size.x, footprintDepth / size.z);
-        if (scale < .02f || float.IsNaN(scale) || float.IsInfinity(scale)) return false;
-
-        float heightRatio = size.y * scale / Mathf.Max(1f, targetHeight);
-        return heightRatio >= .55f && heightRatio <= 2.2f;
     }
 
     static Vector3 FaceNearestRoad(Vector3 center, Vector3 across)
@@ -1064,8 +1047,11 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
     /// building.
     /// </summary>
     public GameObject CreateImportedBuilding(BuildingCatalog.Entry entry, Vector3 center, Quaternion rotation, float scale, long id, bool registerSyntheticFootprint = true)
+        => CreateImportedBuilding(entry, center, rotation, Vector3.one * scale, id, registerSyntheticFootprint);
+
+    public GameObject CreateImportedBuilding(BuildingCatalog.Entry entry, Vector3 center, Quaternion rotation, Vector3 scale, long id, bool registerSyntheticFootprint = true)
     {
-        if (entry == null || entry.prefab == null || scale <= 0f) return null;
+        if (entry == null || entry.prefab == null || scale.x <= 0f || scale.y <= 0f || scale.z <= 0f) return null;
         if (buildingsParent == null)
         {
             buildingsParent = new GameObject("OSM_Buildings");
@@ -1075,11 +1061,10 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
         GameObject instance = Instantiate(entry.prefab, buildingsParent.transform, false);
         instance.name = $"Building_Imported_{id}";
         instance.transform.SetPositionAndRotation(center, rotation);
-        instance.transform.localScale = Vector3.one * scale;
+        instance.transform.localScale = scale;
         ApplyImportedBuildingVariation(instance, id);
-        // Downloaded building packs carry hundreds of thousands of triangles and
-        // no LODs of their own. Put the full mesh in LOD0, a shared box in LOD1
-        // and an unlit box in LOD2 so a facade two streets away costs one draw.
+        // The prefab carries baked LODs (the model itself, simplified); a prefab
+        // built before those existed still gets distance culling.
         if (SceneryLodPolicy.NeedsLod(entry.triangles, SceneryLodPolicy.BuildingLodTriangleThreshold))
             SceneryLodBuilder.Attach(instance, entry.bounds, SceneryLodPolicy.BuildingLod1ScreenHeight,
                 SceneryLodPolicy.BuildingLod2ScreenHeight, ImportedTintFor(id));
@@ -1092,8 +1077,8 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
 
         Vector3 along = rotation * Vector3.right;
         Vector3 across = rotation * Vector3.forward;
-        float halfAlong = entry.bounds.extents.x * scale;
-        float halfAcross = entry.bounds.extents.z * scale;
+        float halfAlong = entry.bounds.extents.x * scale.x;
+        float halfAcross = entry.bounds.extents.z * scale.z;
         var footprint = new List<Vector3>(4)
         {
             center - along * halfAlong - across * halfAcross,
@@ -1544,7 +1529,9 @@ public class OSMBuildingMeshBuilder : MonoBehaviour
             renderer.GetPropertyBlock(block);
             block.SetColor("_Color", tint);
             renderer.SetPropertyBlock(block);
-            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            // The far levels stay out of the shadow pass.
+            if (!renderer.gameObject.name.Contains("_LOD"))
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
             renderer.receiveShadows = true;
         }
     }

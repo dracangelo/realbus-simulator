@@ -110,15 +110,32 @@ public class CrowdPerformanceTests
             var graph = BuildTwoWayGraph(drivesOnLeft, 2);
             try
             {
-                Assert.That(AIVehicleController.CruiseLaneIndex(graph, 0, 1), Is.EqualTo(1),
+                Assert.That(TrafficLane.CruiseLane(graph, 0, 1), Is.EqualTo(1),
                     $"drivesOnLeft={drivesOnLeft}: forward traffic should spawn in the kerbside lane");
-                Assert.That(AIVehicleController.CruiseLaneIndex(graph, 1, 0), Is.EqualTo(1),
+                Assert.That(TrafficLane.CruiseLane(graph, 1, 0), Is.EqualTo(1),
                     $"drivesOnLeft={drivesOnLeft}: the opposite direction also keeps to its own kerb");
             }
             finally
             {
                 Object.DestroyImmediate(graph.gameObject);
             }
+        }
+    }
+
+    [Test]
+    public void OneWayCruiseLaneFollowsTheDrivingSide()
+    {
+        var left = BuildOneWayGraph(true, 3);
+        var right = BuildOneWayGraph(false, 3);
+        try
+        {
+            Assert.That(TrafficLane.CruiseLane(left, 0, 1), Is.EqualTo(0));
+            Assert.That(TrafficLane.CruiseLane(right, 0, 1), Is.EqualTo(2));
+        }
+        finally
+        {
+            Object.DestroyImmediate(left.gameObject);
+            Object.DestroyImmediate(right.gameObject);
         }
     }
 
@@ -144,23 +161,6 @@ public class CrowdPerformanceTests
             {
                 Object.DestroyImmediate(graph.gameObject);
             }
-        }
-    }
-
-    [Test]
-    public void OneWayCruiseLaneFollowsTheDrivingSide()
-    {
-        var left = BuildOneWayGraph(true, 3);
-        var right = BuildOneWayGraph(false, 3);
-        try
-        {
-            Assert.That(AIVehicleController.CruiseLaneIndex(left, 0, 1), Is.EqualTo(0));
-            Assert.That(AIVehicleController.CruiseLaneIndex(right, 0, 1), Is.EqualTo(2));
-        }
-        finally
-        {
-            Object.DestroyImmediate(left.gameObject);
-            Object.DestroyImmediate(right.gameObject);
         }
     }
 

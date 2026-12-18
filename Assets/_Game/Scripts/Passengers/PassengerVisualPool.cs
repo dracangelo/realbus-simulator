@@ -2,13 +2,14 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// Pools the visible passengers and hands each one a <see cref="PassengerVisual"/>.
+/// Pools the visible passengers and hands each one a <see cref="PassengerVisual"/>
+/// made from an imported person: the rigged passenger and the scanned people built
+/// from Assets/unity models/pedestrians (or an assigned prefab).
 ///
-/// The default proxy is a small articulated figure with procedural idle, walk,
-/// board, seated and exit poses, so a fresh checkout shows animated passengers
-/// without importing a rig. A prefab can be assigned instead; if it carries an
-/// Animator Controller the controller is driven through the passenger parameter
-/// contract, otherwise the visual falls back to a body bob.
+/// A rigged model can sit, so seated passengers always get one of those; a static
+/// scan stands on the platform or in the aisle. When a passenger who was drawn as
+/// a scan sits down, the scan goes back to the pool and a seated model takes over.
+/// With no imported people at all nothing is drawn, and that is logged.
 ///
 /// The pool is deliberately not a second passenger simulation: it only reads the
 /// lists owned by <see cref="PassengerManager"/> and never changes their state.
@@ -17,26 +18,39 @@ public class PassengerVisualPool : MonoBehaviour
 {
     public PassengerManager passengers;
     public BusController bus;
+    [Tooltip("Optional extra passenger model; the imported people from the catalogs are always used too.")]
     public GameObject passengerPrefab;
     public int visualBudget = CrowdPerformancePolicy.MaxPassengerProxies;
-    [Tooltip("The procedural proxy uses several primitive renderers. Keep the " +
-             "animated budget below the authored prefab budget so a phone does not " +
-             "draw a full bus of articulated figures.")]
-    public int maxProceduralVisuals = 32;
+    [Tooltip("The imported people are detailed scans: keep the drawn count modest so a phone does not draw a full bus of them.")]
+    public int maxImportedVisuals = 32;
 
     readonly Dictionary<PassengerAgent, PassengerVisual> visible =
         new Dictionary<PassengerAgent, PassengerVisual>();
-    readonly Stack<PassengerVisual> spare = new Stack<PassengerVisual>();
+    readonly Stack<PassengerVisual> spareSitters = new Stack<PassengerVisual>();
+    readonly Stack<PassengerVisual> spareStanders = new Stack<PassengerVisual>();
     readonly HashSet<PassengerAgent> used = new HashSet<PassengerAgent>();
     readonly List<PassengerAgent> expired = new List<PassengerAgent>();
 
-    Material bodyMaterial;
-    Material skinMaterial;
-    Material legMaterial;
-    Material wheelchairMaterial;
     Camera viewer;
     float viewerRefresh;
     bool loggedFirstDraw;
+
+    public int SpareCount => spareSitters.Count + spareStanders.Count;
+
+    /// <summary>Every imported person a passenger can be drawn as.</summary>
+    public static List<GameObject> LoadPassengerModels(GameObject extra)
+    {
+        var models = new List<GameObject>();
+        if (extra != null) models.Add(extra);
+        var catalog = Resources.Load<LiveCityCatalog>("LiveCityCatalog");
+        if (catalog != null && catalog.entries != null)
+            foreach (var entry in catalog.entries)
+                if (entry != null && entry.kind == LiveCityCatalog.Kind.Pedestrian && entry.prefab != null && !models.Contains(entry.prefab))
+                    models.Add(entry.prefab);
+        foreach (var person in Resources.LoadAll<GameObject>("PedestriansGenerated"))
+            if (person != null && !models.Contains(person) && !TrafficPoliceOfficer.IsOfficerModel(person.name)) models.Add(person);
+        return models;
+    }
 
     void Start()
     {
@@ -51,25 +65,69 @@ public class PassengerVisualPool : MonoBehaviour
         int requested = visualBudget <= 0 ? CrowdPerformancePolicy.MaxPassengerProxies : visualBudget;
         int tierBudget = CrowdPerformancePolicy.BudgetForQuality(
             QualitySettings.GetQualityLevel(), Application.isMobilePlatform, requested);
-        if (passengerPrefab == null)
-            tierBudget = Mathf.Min(tierBudget, Mathf.Max(1, maxProceduralVisuals));
+        tierBudget = Mathf.Min(tierBudget, Mathf.Max(1, maxImportedVisuals));
         visualBudget = Mathf.Clamp(tierBudget, 1, CrowdPerformancePolicy.MaxPassengerProxies);
 
-        bodyMaterial = CreateMaterial(Color.white);
-        skinMaterial = CreateMaterial(new Color(0.72f, 0.54f, 0.42f));
-        legMaterial = CreateMaterial(new Color(0.16f, 0.18f, 0.22f));
-        wheelchairMaterial = CreateMaterial(new Color(0.1f, 0.1f, 0.12f));
-
+        Build(LoadPassengerModels(passengerPrefab), visualBudget);
         viewer = Camera.main;
-        for (int i = 0; i < visualBudget; i++)
-            spare.Push(BuildProxy());
+    }
 
-        // One line at startup so a device log proves which visual path is live:
-        // "procedural" means no humanoid clips were available and the articulated
-        // proxy is driving the poses.
-        Debug.Log($"[PassengerVisualPool] budget={visualBudget}, mode=" +
-                  $"{(passengerPrefab != null ? (spare.Count > 0 && spare.Peek().UsesAnimator ? "animator" : "prefab-bob") : "procedural")}, " +
-                  $"quality={QualitySettings.GetQualityLevel()}, mobile={Application.isMobilePlatform}");
+    /// <summary>
+    /// Makes <paramref name="budget"/> visuals from the models: about three in five
+    /// from models that can sit (most passengers on a bus are seated), the rest from
+    /// the standing scans, cycling through each group so the bus is a mix of people.
+    /// </summary>
+    public void Build(List<GameObject> models, int budget)
+    {
+        var sitters = new List<PassengerVisual>();
+        var standers = new List<PassengerVisual>();
+        foreach (var model in models)
+        {
+            // One probe per model tells which group it belongs to; it becomes the first visual of that model.
+            PassengerVisual probe = PassengerVisual.Create(model, transform);
+            if (probe == null) continue;
+            Park(probe);
+            (probe.CanSit ? sitters : standers).Add(probe);
+        }
+        if (sitters.Count + standers.Count == 0)
+        {
+            Debug.LogError("[PassengerVisualPool] No imported passenger models, so passengers are not drawn. " +
+                "Run Tools > RealBus > Build Everything to build them from Assets/unity models.");
+            return;
+        }
+
+        int sitterTarget = sitters.Count == 0 ? 0 : standers.Count == 0 ? budget : Mathf.CeilToInt(budget * .6f);
+        int standerTarget = budget - sitterTarget;
+        Fill(sitters, sitterTarget, spareSitters);
+        Fill(standers, standerTarget, spareStanders);
+
+        Debug.Log($"[PassengerVisualPool] budget={budget}: {spareSitters.Count} seated-capable from {sitters.Count} rigged models, " +
+                  $"{spareStanders.Count} standing from {standers.Count} scans; quality={QualitySettings.GetQualityLevel()}, mobile={Application.isMobilePlatform}");
+    }
+
+    void Fill(List<PassengerVisual> probes, int target, Stack<PassengerVisual> into)
+    {
+        if (probes.Count == 0) return;
+        for (int i = 0; i < probes.Count; i++)
+        {
+            if (i < target) into.Push(probes[i]);
+            else if (Application.isPlaying) Destroy(probes[i].gameObject); // more models than slots
+            else DestroyImmediate(probes[i].gameObject);
+        }
+        for (int i = probes.Count; i < target; i++)
+        {
+            PassengerVisual visual = PassengerVisual.Create(probes[i % probes.Count].SourceModel, transform);
+            if (visual == null) break;
+            Park(visual);
+            into.Push(visual);
+        }
+    }
+
+    static void Park(PassengerVisual visual)
+    {
+        foreach (var animator in visual.GetComponentsInChildren<Animator>(true))
+            animator.cullingMode = AnimatorCullingMode.CullCompletely;
+        visual.gameObject.SetActive(false);
     }
 
     void LateUpdate()
@@ -106,9 +164,7 @@ public class PassengerVisualPool : MonoBehaviour
             if (!visible.TryGetValue(agent, out PassengerVisual visual))
                 continue;
 
-            visual.Release();
-            visual.gameObject.SetActive(false);
-            spare.Push(visual);
+            Return(visual);
             visible.Remove(agent);
         }
     }
@@ -122,17 +178,24 @@ public class PassengerVisualPool : MonoBehaviour
                 continue;
 
             used.Add(agent);
-            if (!visible.TryGetValue(agent, out PassengerVisual visual))
+            PassengerVisualState state = PassengerVisual.ResolveState(agent, waiting);
+            bool needsSeat = state == PassengerVisualState.Seated;
+            if (visible.TryGetValue(agent, out PassengerVisual visual) && needsSeat && !visual.CanSit)
             {
-                if (spare.Count == 0)
+                // A scan cannot sit: hand it back and draw this passenger with a seated model.
+                Return(visual);
+                visible.Remove(agent);
+                visual = null;
+            }
+            if (visual == null)
+            {
+                visual = Take(needsSeat);
+                if (visual == null)
                     continue;
-
-                visual = spare.Pop();
                 visible.Add(agent, visual);
                 visual.gameObject.SetActive(true);
             }
 
-            PassengerVisualState state = PassengerVisual.ResolveState(agent, waiting);
             visual.Bind(agent, state, waiting);
 
             Vector3 position = waiting ? WaitingPosition(i) : OnboardPosition(agent);
@@ -148,7 +211,7 @@ public class PassengerVisualPool : MonoBehaviour
             {
                 loggedFirstDraw = true;
                 Debug.Log($"[PassengerVisualPool] first draw: state={state}, waiting={waiting}, " +
-                          $"distance={distance:F1}m, rig={(visual.HasProceduralRig ? "procedural" : visual.UsesAnimator ? "animator" : "fallback")}");
+                          $"distance={distance:F1}m, model={visual.SourceModel?.name}, rig={(visual.UsesAnimator ? "animator" : visual.HasLegRig ? "legs" : "static")}");
             }
         }
     }
@@ -185,43 +248,19 @@ public class PassengerVisualPool : MonoBehaviour
             : bus.transform.rotation;
     }
 
-    PassengerVisual BuildProxy()
+    /// <summary>A spare visual: a seated-capable one when the passenger sits, otherwise a standing scan first.</summary>
+    PassengerVisual Take(bool needsSeat)
     {
-        PassengerVisual visual;
-        if (passengerPrefab != null)
-        {
-            GameObject go = Instantiate(passengerPrefab, transform);
-            visual = go.GetComponent<PassengerVisual>();
-            if (visual == null)
-                visual = go.AddComponent<PassengerVisual>();
-            visual.PrepareExisting();
-        }
-        else
-        {
-            visual = PassengerVisual.CreateProcedural(transform, bodyMaterial, skinMaterial,
-                legMaterial, wheelchairMaterial);
-        }
+        if (needsSeat) return spareSitters.Count > 0 ? spareSitters.Pop() : null;
+        if (spareStanders.Count > 0) return spareStanders.Pop();
+        return spareSitters.Count > 0 ? spareSitters.Pop() : null;
+    }
 
-        foreach (var animator in visual.GetComponentsInChildren<Animator>(true))
-            animator.cullingMode = AnimatorCullingMode.CullCompletely;
-
+    void Return(PassengerVisual visual)
+    {
+        visual.Release();
         visual.gameObject.SetActive(false);
-        return visual;
-    }
-
-    static Material CreateMaterial(Color color)
-    {
-        var material = new Material(BuiltInShaders.Lit);
-        material.color = color;
-        return material;
-    }
-
-    void OnDestroy()
-    {
-        if (bodyMaterial != null) Destroy(bodyMaterial);
-        if (skinMaterial != null) Destroy(skinMaterial);
-        if (legMaterial != null) Destroy(legMaterial);
-        if (wheelchairMaterial != null) Destroy(wheelchairMaterial);
+        (visual.CanSit ? spareSitters : spareStanders).Push(visual);
     }
 
     /// <summary>Plays a reaction on a few nearby passengers. Limiting the fan-out keeps

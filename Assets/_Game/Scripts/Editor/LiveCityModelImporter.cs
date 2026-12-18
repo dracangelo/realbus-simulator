@@ -107,6 +107,9 @@ public static class LiveCityModelImporter
                     renderer.sharedMaterials = materials;
                     renderer.shadowCastingMode = kind == LiveCityCatalog.Kind.Plant ? ShadowCastingMode.Off : ShadowCastingMode.On;
                 }
+                // People are animated at street range and keep their full mesh.
+                if (kind != LiveCityCatalog.Kind.Pedestrian)
+                    ImportedLodBaker.BakeForPrefab(root, $"{Output}/{stem}.prefab", ImportedLodBaker.Kind.Prop);
                 var prefab = PrefabUtility.SaveAsPrefabAsset(root, $"{Output}/{stem}.prefab");
                 entries.Add(new LiveCityCatalog.Entry { prefab = prefab, kind = kind, bounds = bounds, triangles = triangles });
             }

@@ -28,6 +28,7 @@ public class PedestrianSpawner : MonoBehaviour
     public int generatedCrossingStartNodeIndex = -1;
 
     [Header("Pedestrians")]
+    [Tooltip("Optional extra walker model; the imported people from the catalogs are always used too.")]
     public GameObject pedestrianPrefab;
     // The imported pedestrian is a multi-part model (about ten renderers each),
     // so the crowd budget is deliberately modest: only crossings near the bus
@@ -43,6 +44,7 @@ public class PedestrianSpawner : MonoBehaviour
     public float baselineSpawnChance = 0.85f;
     public float rushMultiplier = 2.0f;
 
+    readonly List<GameObject> walkerModels = new List<GameObject>();
     readonly Stack<SimplePedestrian> spare = new Stack<SimplePedestrian>();
     readonly List<SimplePedestrian> active = new List<SimplePedestrian>();
     readonly Dictionary<int, int> activeByCrossing = new Dictionary<int, int>();
@@ -81,9 +83,11 @@ public class PedestrianSpawner : MonoBehaviour
         maxActivePedestrians = CrowdPerformancePolicy.ClampWalkerBudget(
             Mathf.Min(maxActivePedestrians <= 0 ? tierBudget : maxActivePedestrians, tierBudget),
             CrowdPerformancePolicy.MaxCrossingPedestrians);
+        if (walkerModels.Count == 0) maxActivePedestrians = 0;
         for (int i = 0; i < maxActivePedestrians; i++)
         {
-            var go = Instantiate(pedestrianPrefab, transform);
+            // Cycle the imported people so a crossing is a mix of them, not clones.
+            var go = Instantiate(walkerModels[i % walkerModels.Count], transform);
             // Pedestrians are too small for their shadows to read as anything but
             // extra draw calls; the street keeps the building shadows.
             foreach (var renderer in go.GetComponentsInChildren<Renderer>(true))
@@ -139,7 +143,7 @@ public class PedestrianSpawner : MonoBehaviour
     void TrySpawnPedestrians()
     {
         var activeCrossings = runtimeCrossings;
-        if (pedestrianPrefab == null || activeCrossings == null || activeCrossings.Length == 0) return;
+        if (walkerModels.Count == 0 || activeCrossings == null || activeCrossings.Length == 0) return;
         if (active.Count >= maxActivePedestrians) return;
 
         float density = GetTimeOfDayDensity();
@@ -211,38 +215,32 @@ public class PedestrianSpawner : MonoBehaviour
             Instance = null;
     }
 
+    /// <summary>
+    /// Every imported person that can walk a crossing: the live-city catalog's
+    /// pedestrians and the standing people built from Assets/unity models/pedestrians.
+    /// There is no stand-in body; without any, the crossings stay empty and that is logged.
+    /// </summary>
     void EnsurePedestrianPrefab()
     {
-        if (pedestrianPrefab != null) return;
+        if (walkerModels.Count > 0) return;
+        if (pedestrianPrefab != null) walkerModels.Add(pedestrianPrefab);
 
         var catalog = Resources.Load<LiveCityCatalog>("LiveCityCatalog");
-        if (catalog != null)
-        {
+        if (catalog != null && catalog.entries != null)
             foreach (var e in catalog.entries)
-            {
-                if (e != null && e.kind == LiveCityCatalog.Kind.Pedestrian && e.prefab != null)
-                {
-                    pedestrianPrefab = e.prefab;
-                    break;
-                }
-            }
-        }
-        if (pedestrianPrefab == null)
-            pedestrianPrefab = Resources.Load<GameObject>("LiveCityGenerated/ab834887507b6c0fba84796be9f2c3ea");
+                if (e != null && e.kind == LiveCityCatalog.Kind.Pedestrian && e.prefab != null && !walkerModels.Contains(e.prefab))
+                    walkerModels.Add(e.prefab);
+        foreach (var person in Resources.LoadAll<GameObject>(PedestrianResources))
+            if (person != null && !walkerModels.Contains(person) && !TrafficPoliceOfficer.IsOfficerModel(person.name)) walkerModels.Add(person);
 
-        if (pedestrianPrefab != null) return;
-
-        var fallback = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-        fallback.name = "Pedestrian_Fallback";
-        fallback.transform.localScale = new Vector3(0.4f, 0.9f, 0.4f);
-        if (fallback.TryGetComponent<Collider>(out var col))
-            Destroy(col);
-        fallback.SetActive(false);
-        pedestrianPrefab = fallback;
-
-        if (logSpawnEvents)
-            Debug.Log("[PedestrianSpawner] Using fallback capsule pedestrian prefab.");
+        if (walkerModels.Count == 0)
+            Debug.LogError("[PedestrianSpawner] No imported pedestrian models, so nobody walks the crossings. " +
+                "Run Tools > RealBus > Build Everything to build them from Assets/unity models/pedestrians.");
+        else if (logSpawnEvents)
+            Debug.Log($"[PedestrianSpawner] {walkerModels.Count} imported walker models.");
     }
+
+    const string PedestrianResources = "PedestriansGenerated";
 
     ZebraCrossing[] BuildRandomCrossingsFromRoadGraph()
     {

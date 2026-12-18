@@ -1399,6 +1399,7 @@ public class OSMRoadMeshBuilder : MonoBehaviour
         BoxCollider collider = edge.AddComponent<BoxCollider>();
         collider.size = new Vector3(width, height, length);
         collider.isTrigger = false;
+        edge.AddComponent<RoadKerb>();
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

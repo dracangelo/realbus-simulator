@@ -2,25 +2,26 @@ using UnityEngine;
 using UnityEngine.Rendering;
 
 /// <summary>
-/// Adds the missing three-level LOD group to a streamed building or street prop.
+/// Level-of-detail for streamed buildings and street props.
 ///
-/// LOD0 keeps the real renderers. LOD1 is a shared box proxy with the lit scene
-/// material, and LOD2 is the same box with an unlit material and no shadow pass.
-/// The proxy shares one cube mesh and two materials across every instance, so the
-/// added memory is a transform and two renderers per object, not a decimated copy
-/// of the model. A model that already ships a LODGroup is left alone: rebuilding
-/// it would discard the artist's own levels.
+/// The far levels are the real model with fewer triangles, baked by the importers
+/// from the model itself (<c>ImportedLodBaker</c>, using <see cref="MeshSimplifier"/>),
+/// so a building keeps its own shape, materials and textures to the horizon. A
+/// model that arrives with a LODGroup (baked, or the artist's own) is left alone.
+///
+/// Anything else only gets distance culling here: the real renderers stay as they
+/// are and are dropped once the object is too small on screen to matter. Nothing
+/// is ever replaced by a box.
 /// </summary>
 public static class SceneryLodBuilder
 {
-    static Mesh cubeMesh;
-    static Material litProxyMaterial;
-    static Material unlitProxyMaterial;
-
     /// <summary>
-    /// Builds a LODGroup on <paramref name="root"/> if it does not already have
-    /// one. Returns true when a group was added. <paramref name="localBounds"/>
-    /// must be in the root's local space, because the proxy is a child of the root.
+    /// Adds distance culling to <paramref name="root"/> when it has no LODGroup yet:
+    /// one level holding its real renderers, culled below
+    /// <paramref name="lod2ScreenHeight"/>. Returns true when a group was added.
+    /// <paramref name="lod1ScreenHeight"/>, <paramref name="tint"/> and
+    /// <paramref name="castShadows"/> are kept for callers written for the old box
+    /// proxies and no longer change anything.
     /// </summary>
     public static bool Attach(GameObject root, Bounds localBounds, float lod1ScreenHeight,
         float lod2ScreenHeight, Color tint, bool castShadows = true)
@@ -36,91 +37,68 @@ public static class SceneryLodBuilder
         if (detail.Length == 0)
             return false;
 
-        Material lit = LitProxyMaterial;
-        Material unlit = UnlitProxyMaterial;
-        if (lit == null || unlit == null)
-            return false;
-
-        // LODGroup requires strictly descending screen heights. Guard the caller
-        // rather than silently creating a group Unity will reject.
-        float lod2 = Mathf.Clamp(lod2ScreenHeight, .005f, .49f);
-        float lod1 = Mathf.Clamp(lod1ScreenHeight, lod2 + .001f, .9f);
-
-        var proxy = new GameObject("LOD_Proxy");
-        proxy.transform.SetParent(root.transform, false);
-        proxy.transform.localPosition = localBounds.center;
-        proxy.transform.localRotation = Quaternion.identity;
-        Vector3 size = localBounds.size;
-        size.x = Mathf.Max(.05f, size.x);
-        size.y = Mathf.Max(.05f, size.y);
-        size.z = Mathf.Max(.05f, size.z);
-        proxy.transform.localScale = size;
-
-        // A MeshRenderer cannot share a GameObject with another MeshRenderer, so
-        // each level gets its own child. Both use the same cube mesh and the same
-        // two shared materials; only the transform and the two renderers are new.
-        MeshRenderer near = CreateProxy(proxy.transform, "LOD1", lit, tint, castShadows);
-        MeshRenderer far = CreateProxy(proxy.transform, "LOD2", unlit, tint, false);
-
-        var lods = new[]
-        {
-            new LOD(lod1, detail),
-            new LOD(lod2, new Renderer[] { near }),
-            new LOD(.005f, new Renderer[] { far })
-        };
         var group = root.AddComponent<LODGroup>();
-        group.SetLODs(lods);
+        group.SetLODs(new[] { new LOD(Mathf.Clamp(lod2ScreenHeight, .002f, .49f), detail) });
         group.RecalculateBounds();
         group.fadeMode = LODFadeMode.None;
-        group.lastLODBillboard = false;
         return true;
     }
 
     /// <summary>
-    /// Assigns a real asset material to the generated LOD1/LOD2 proxies. The
-    /// proxy materials created by <see cref="Attach"/> are runtime objects with
-    /// <see cref="HideFlags.DontSave"/>, so saving the containing object as a
-    /// prefab serialises a null reference and the proxies render nothing at
-    /// distance. Importers that save generated prefabs call this with a material
-    /// asset after the LOD group is attached.
+    /// Builds a LODGroup from already simplified copies of the model:
+    /// <paramref name="levels"/>[n] holds, for each real renderer, the mesh to draw at
+    /// level n+1 (null keeps the real mesh at that level). Copies are siblings of the
+    /// renderer they stand for, so their transforms match exactly, and they share its
+    /// materials. The last level is culled below <paramref name="cullScreenHeight"/>.
     /// </summary>
-    public static void AssignProxyMaterials(GameObject root, Material material)
+    public static LODGroup BuildLevels(GameObject root, MeshRenderer[] detail, Mesh[][] levels,
+        float[] screenHeights, float cullScreenHeight, Renderer[] alwaysDrawn = null)
     {
-        if (root == null || material == null) return;
-        foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>(true))
+        if (root == null || detail == null || levels == null || screenHeights == null) return null;
+        var lods = new LOD[levels.Length + 1];
+        var level0 = new System.Collections.Generic.List<Renderer>(detail);
+        if (alwaysDrawn != null) level0.AddRange(alwaysDrawn);
+        lods[0] = new LOD(screenHeights[0], level0.ToArray());
+
+        for (int level = 0; level < levels.Length; level++)
         {
-            if (renderer == null) continue;
-            string name = renderer.gameObject.name;
-            if (name != "LOD1" && name != "LOD2") continue;
-            // Replace, do not fill: at import time the proxies still hold the
-            // runtime DontSave material, so a null-only check would leave the
-            // reference that the prefab save then drops.
-            renderer.sharedMaterial = material;
+            var renderers = new System.Collections.Generic.List<Renderer>();
+            if (alwaysDrawn != null) renderers.AddRange(alwaysDrawn);
+            for (int i = 0; i < detail.Length; i++)
+            {
+                MeshRenderer source = detail[i];
+                Mesh mesh = levels[level][i];
+                if (mesh == null) { renderers.Add(source); continue; }
+                var copy = new GameObject($"{source.gameObject.name}_LOD{level + 1}");
+                copy.layer = source.gameObject.layer;
+                copy.transform.SetParent(source.transform.parent, false);
+                copy.transform.localPosition = source.transform.localPosition;
+                copy.transform.localRotation = source.transform.localRotation;
+                copy.transform.localScale = source.transform.localScale;
+                copy.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = copy.AddComponent<MeshRenderer>();
+                renderer.sharedMaterials = source.sharedMaterials;
+                // The far levels are small on screen: no shadow pass, no probes.
+                renderer.shadowCastingMode = level == 0 ? source.shadowCastingMode : ShadowCastingMode.Off;
+                renderer.receiveShadows = source.receiveShadows;
+                renderer.lightProbeUsage = level == 0 ? source.lightProbeUsage : LightProbeUsage.Off;
+                renderer.reflectionProbeUsage = level == 0 ? source.reflectionProbeUsage : ReflectionProbeUsage.Off;
+                renderers.Add(renderer);
+            }
+            float height = level + 1 < screenHeights.Length ? screenHeights[level + 1] : cullScreenHeight;
+            lods[level + 1] = new LOD(height, renderers.ToArray());
         }
-    }
+        // LODGroup needs strictly falling heights, ending at the cull height.
+        lods[lods.Length - 1].screenRelativeTransitionHeight = Mathf.Min(lods[lods.Length - 1].screenRelativeTransitionHeight, cullScreenHeight);
+        for (int i = lods.Length - 2; i >= 0; i--)
+            lods[i].screenRelativeTransitionHeight = Mathf.Max(lods[i].screenRelativeTransitionHeight, lods[i + 1].screenRelativeTransitionHeight + .001f);
 
-    static MeshRenderer CreateProxy(Transform parent, string name, Material material, Color tint, bool castShadows)
-    {
-        var child = new GameObject(name);
-        child.transform.SetParent(parent, false);
-        child.transform.localPosition = Vector3.zero;
-        child.transform.localRotation = Quaternion.identity;
-        child.transform.localScale = Vector3.one;
-
-        var filter = child.AddComponent<MeshFilter>();
-        filter.sharedMesh = CubeMesh;
-
-        var renderer = child.AddComponent<MeshRenderer>();
-        renderer.sharedMaterial = material;
-        renderer.shadowCastingMode = castShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
-        renderer.receiveShadows = castShadows;
-        renderer.lightProbeUsage = LightProbeUsage.Off;
-        renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
-
-        var block = new MaterialPropertyBlock();
-        block.SetColor("_Color", tint);
-        renderer.SetPropertyBlock(block);
-        return renderer;
+        var group = root.GetComponent<LODGroup>();
+        if (group == null) group = root.AddComponent<LODGroup>();
+        group.SetLODs(lods);
+        group.RecalculateBounds();
+        group.fadeMode = LODFadeMode.None;
+        return group;
     }
 
     /// <summary>Triangle count of a generated mesh, without allocating an index array.</summary>
@@ -134,77 +112,4 @@ public static class SceneryLodBuilder
         return total;
     }
 
-    static Mesh CubeMesh
-    {
-        get
-        {
-            if (cubeMesh == null)
-                cubeMesh = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
-            if (cubeMesh == null)
-            {
-                // Player builds can strip the built-in resource; a primitive is a
-                // cheap one-off fallback and its mesh is shared, not owned.
-                var temp = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                cubeMesh = temp.GetComponent<MeshFilter>().sharedMesh;
-                DestroySafe(temp);
-            }
-            return cubeMesh;
-        }
-    }
-
-    static Material LitProxyMaterial
-    {
-        get
-        {
-            if (litProxyMaterial == null)
-            {
-                Shader shader = BuiltInShaders.Lit;
-                if (shader == null)
-                    return null;
-                litProxyMaterial = new Material(shader)
-                {
-                    name = "Scenery LOD Lit",
-                    hideFlags = HideFlags.DontSave
-                };
-                if (litProxyMaterial.HasProperty("_Color"))
-                    litProxyMaterial.SetColor("_Color", new Color(.72f, .71f, .68f));
-            }
-            return litProxyMaterial;
-        }
-    }
-
-    static Material UnlitProxyMaterial
-    {
-        get
-        {
-            if (unlitProxyMaterial == null)
-            {
-                Shader shader = BuiltInShaders.UnlitColor;
-                if (shader == null)
-                    return null;
-                unlitProxyMaterial = new Material(shader)
-                {
-                    name = "Scenery LOD Unlit",
-                    hideFlags = HideFlags.DontSave
-                };
-                if (unlitProxyMaterial.HasProperty("_Color"))
-                    unlitProxyMaterial.SetColor("_Color", new Color(.62f, .62f, .60f));
-            }
-            return unlitProxyMaterial;
-        }
-    }
-
-    static void DestroySafe(Object obj)
-    {
-        if (obj == null)
-            return;
-#if UNITY_EDITOR
-        if (!Application.isPlaying)
-        {
-            Object.DestroyImmediate(obj);
-            return;
-        }
-#endif
-        Object.Destroy(obj);
-    }
 }

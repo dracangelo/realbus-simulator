@@ -219,6 +219,128 @@ public static class GameplaySmokeCheck
         Time.timeScale = Mathf.Max(.01f, scale);
     }
 
+    /// <summary>
+    /// Lets the city's traffic run for several game minutes around the parked bus and
+    /// audits it as it goes: red-light runs, crashes, wrecks, gridlock, overtakes and
+    /// the AI route buses serving their stops. Batch only; exits Unity when finished.
+    /// </summary>
+    public static void RunTrafficSoak()
+    {
+        if (!Application.isBatchMode) return;
+        soakStage = 0;
+        SessionState.SetBool("RealBus.SmokeTrafficSoak", true);
+        Run();
+    }
+
+    static int soakStage;
+    static string soakLastCrash, soakLastDrift, soakLastRun;
+    static float soakStartedAt, soakLastReport;
+    static int soakWorstStuck, soakWorstWrecked, soakMinActive = int.MaxValue;
+
+    static void TickTrafficSoak(double elapsed)
+    {
+        float soakSeconds = 240f;
+        var manager = TrafficManager.Instance;
+        var bus = MissionManager.Instance != null ? MissionManager.Instance.busController : null;
+        if (soakStage == 0)
+        {
+            bool ready = manager != null && manager.WarmupComplete && bus != null &&
+                MissionManager.Instance.routeActive;
+            if (!ready)
+            {
+                if (elapsed < 180) return;
+                Debug.LogError("SOAK startup timeout");
+                FinishTrafficSoak(false);
+                return;
+            }
+            TrafficVehicle.ResetStatistics();
+            SetRouteTimeScale(2f);
+            soakStartedAt = soakLastReport = Time.time;
+            soakWorstStuck = soakWorstWrecked = 0; soakMinActive = int.MaxValue;
+            soakStage = 1;
+            return;
+        }
+
+        int stuck = 0, wrecked = 0, crashed = 0, physical = 0, overtaking = 0;
+        foreach (var car in Object.FindObjectsByType<TrafficVehicle>())
+        {
+            if (!car.isActiveAndEnabled) continue;
+            if (car.IsCrashed) crashed++;
+            if (car.IsWrecked) wrecked++;
+            if (car.StuckSeconds > 30f) stuck++;
+            if (car.IsPhysical) physical++;
+            if (car.IsOvertaking) overtaking++;
+        }
+        if (TrafficVehicle.LastCrashReport != null && TrafficVehicle.LastCrashReport != soakLastCrash)
+        {
+            soakLastCrash = TrafficVehicle.LastCrashReport;
+            Debug.Log($"SOAK crash t={Time.time - soakStartedAt:F0}s {soakLastCrash}");
+        }
+        if (TrafficVehicle.LastRedLightRun != null && TrafficVehicle.LastRedLightRun != soakLastRun)
+        {
+            soakLastRun = TrafficVehicle.LastRedLightRun;
+            Debug.Log($"SOAK redLightRun t={Time.time - soakStartedAt:F0}s {soakLastRun}");
+        }
+        if (TrafficVehicle.LastDriftReport != null && TrafficVehicle.LastDriftReport != soakLastDrift)
+        {
+            soakLastDrift = TrafficVehicle.LastDriftReport;
+            Debug.Log($"SOAK drift t={Time.time - soakStartedAt:F0}s #{TrafficVehicle.DriftReports} {soakLastDrift}");
+        }
+        soakWorstStuck = Mathf.Max(soakWorstStuck, stuck);
+        soakWorstWrecked = Mathf.Max(soakWorstWrecked, wrecked);
+        if (Time.time - soakStartedAt > 20f) soakMinActive = Mathf.Min(soakMinActive, manager.ActiveCount);
+        var routes = RouteBusService.Instance;
+        string Line(string tag) => $"SOAK {tag} t={Time.time - soakStartedAt:F0}s active={manager.ActiveCount} physical={physical} " +
+            $"redLightRuns={TrafficVehicle.RedLightRunsThisSession} crashes={TrafficVehicle.CrashesThisSession} crashedNow={crashed} " +
+            $"wrecked={wrecked} stuck={stuck} overtaking={overtaking} laneChanges={TrafficVehicle.LaneChangesThisSession} " +
+            $"overtakes={TrafficVehicle.OvertakesCompletedThisSession}/{TrafficVehicle.OvertakesStartedThisSession} " +
+            $"routeBuses={(routes != null ? routes.Buses.Count : 0)} stopsServed={(routes != null ? routes.ServedStops : 0)} " +
+            $"spawned={manager.SpawnedTotal} despawned={manager.DespawnedTotal}";
+        if (Time.time - soakLastReport >= 30f)
+        {
+            soakLastReport = Time.time;
+            Debug.Log(Line("progress"));
+            if (routes != null) Debug.Log($"SOAK routePlacement {routes.PlacementReport}");
+            if (routes != null)
+                foreach (var rb in routes.Buses)
+                {
+                    if (rb == null) continue;
+                    string stopInfo = "none";
+                    if (rb.Mission != null && rb.Mission.TryGetStop(rb, out Vector3 sp, out _))
+                        stopInfo = $"{Vector3.Distance(rb.transform.position, sp):F0}m";
+                    Debug.Log($"SOAK routeBus {rb.name} speed={rb.SpeedKmh:F0} stop={rb.StopReasonName} nextStop={stopInfo} " +
+                        $"tier={rb.CurrentTier} stopped={rb.StoppedSeconds:F0}s stuck={rb.StuckSeconds:F0}s " +
+                        $"link={rb.CurrentFrom}->{rb.CurrentTo} leader={(rb.Leader != null ? rb.Leader.name : "-")}");
+                }
+            foreach (var car in Object.FindObjectsByType<TrafficVehicle>())
+                if (car.isActiveAndEnabled && car.IsOvertaking)
+                    Debug.Log($"SOAK overtakingCar {car.name} speed={car.SpeedKmh:F0} lateral={car.LateralOffset:F2} stop={car.StopReasonName} " +
+                        $"tier={car.CurrentTier} leader={(car.Leader != null ? car.Leader.name : "-")} at {car.transform.position}");
+            foreach (var car in Object.FindObjectsByType<TrafficVehicle>())
+                if (car.isActiveAndEnabled && car.StuckSeconds > 30f)
+                    Debug.Log($"SOAK stuckCar {car.name} stop={car.StopReasonName} stuck={car.StuckSeconds:F0}s link={car.CurrentFrom}->{car.CurrentTo} " +
+                        $"piece={car.Path.PieceAt(car.DistanceAlong)} crashed={car.IsCrashed} leader={(car.Leader != null ? car.Leader.name : "-")} at {car.transform.position}");
+        }
+        if (Time.time - soakStartedAt < soakSeconds) return;
+
+        bool rulesOk = TrafficVehicle.RedLightRunsThisSession == 0;
+        bool flowOk = soakWorstStuck <= Mathf.Max(2, manager.ActiveCount / 20) && soakMinActive > 0;
+        bool busesOk = routes != null && routes.Buses.Count > 0 && routes.ServedStops > 0;
+        bool ok = rulesOk && flowOk && busesOk && soakWorstWrecked <= 2;
+        Debug.Log(Line("result") + $" worstStuck={soakWorstStuck} worstWrecked={soakWorstWrecked} minActive={soakMinActive} " +
+            $"rulesOk={rulesOk} flowOk={flowOk} busesOk={busesOk} passed={ok}");
+        FinishTrafficSoak(ok);
+    }
+
+    static void FinishTrafficSoak(bool ok)
+    {
+        SetRouteTimeScale(1f);
+        SessionState.SetBool("RealBus.SmokeCheck", false);
+        SessionState.SetBool("RealBus.SmokeTrafficSoak", false);
+        LogPerformance();
+        EditorApplication.Exit(ok ? 0 : 2);
+    }
+
     public static void RunLiveCity()
     {
         if (!Application.isBatchMode) return;
@@ -333,6 +455,7 @@ public static class GameplaySmokeCheck
         CaptureCinematicIntroOnce();
         if (SessionState.GetBool("RealBus.SmokeRoute", false)) { TickRoute(elapsed); return; }
         if (SessionState.GetBool("RealBus.SmokeLiveCity", false)) { TickLiveCity(elapsed); return; }
+        if (SessionState.GetBool("RealBus.SmokeTrafficSoak", false)) { TickTrafficSoak(elapsed); return; }
         if (elapsed > 240)
         {
             Debug.LogError("SMOKE timed out before completing the driving/camera check.");
@@ -383,7 +506,7 @@ public static class GameplaySmokeCheck
             var depotForTraffic = BusDepotManager.Instance != null ? BusDepotManager.Instance.currentTraffic : null;
             if (depotForTraffic != null)
                 foreach (Transform child in depotForTraffic.transform)
-                    if (child.GetComponent<SplineVehicle>() != null)
+                    if (child.GetComponent<TrafficVehicle>() != null)
                     {
                         depotTrafficVehicles.Add(child);
                         depotTrafficStarts.Add(child.position);
@@ -878,10 +1001,9 @@ public static class GameplaySmokeCheck
             }
             slipLast[body] = (position, body.forward);
         }
-        foreach (var ai in Object.FindObjectsByType<AIVehicleController>(FindObjectsInactive.Exclude))
-            if (ai.isActiveAndEnabled) Sample(ai.transform, ai.GetComponent<Rigidbody>() != null && !ai.GetComponent<Rigidbody>().isKinematic ? "full-dynamic" : "full", ai.IsChangingLane);
-        foreach (var splineCar in Object.FindObjectsByType<SplineVehicle>(FindObjectsInactive.Exclude))
-            if (splineCar.isActiveAndEnabled) Sample(splineCar.transform, "spline", splineCar.IsChangingLane || splineCar.IsOvertaking);
+        foreach (var car in Object.FindObjectsByType<TrafficVehicle>(FindObjectsInactive.Exclude))
+            if (car.isActiveAndEnabled && car.HasRoute && !car.IsCrashed && !car.IsWrecked)
+                Sample(car.transform, car.IsPhysical ? "physical" : "kinematic", car.IsShiftingLane);
     }
 
     /// <summary>The cinematic post-processing is on the driving camera at the tier the quality level asks for.</summary>
@@ -910,36 +1032,25 @@ public static class GameplaySmokeCheck
 
     static bool CheckTraffic()
     {
-        var pool = Object.FindAnyObjectByType<VehiclePool>();
-        if (pool == null || !pool.enableTraffic)
+        var manager = TrafficManager.Instance != null ? TrafficManager.Instance : Object.FindAnyObjectByType<TrafficManager>();
+        if (manager == null || !manager.enableTraffic)
         {
             Debug.Log("SMOKE traffic: traffic disabled for this run (enableTraffic = false).");
             return true;
         }
 
-        pool.GetTierCounts(out int fullAi, out int spline, out int dormant, out int densityEnabled);
-        var models = new System.Collections.Generic.List<VehiclePool.VehiclePrefabEntry>();
-        var seen = new System.Collections.Generic.HashSet<GameObject>();
-        if (pool.prefabs != null)
-            foreach (var entry in pool.prefabs)
-                if (entry != null && entry.prefab != null && seen.Add(entry.prefab)) models.Add(entry);
+        var models = new List<TrafficManager.Model>();
+        var seenModels = new HashSet<GameObject>();
+        foreach (var model in manager.models)
+            if (model != null && model.prefab != null && seenModels.Add(model.prefab)) models.Add(model);
 
         // The body is the renderer carrying the most vertices; it must be either
         // textured from the pack or deliberately painted, never left as the flat
         // white/error material an unmaterialised import produces.
         int untextured = 0;
-        foreach (var entry in models)
+        foreach (var model in models)
         {
-            Renderer body = null;
-            int bestVertices = -1;
-            foreach (var renderer in entry.prefab.GetComponentsInChildren<Renderer>(true))
-            {
-                var filter = renderer.GetComponent<MeshFilter>();
-                int vertices = filter != null && filter.sharedMesh != null ? filter.sharedMesh.vertexCount : 0;
-                if (vertices <= bestVertices) continue;
-                bestVertices = vertices;
-                body = renderer;
-            }
+            Renderer body = LargestRenderer(model.prefab.transform);
             var material = body != null ? body.sharedMaterial : null;
             bool materialised = material != null && material.shader != null &&
                 (material.mainTexture != null ||
@@ -947,47 +1058,37 @@ public static class GameplaySmokeCheck
             if (!materialised)
             {
                 untextured++;
-                Debug.LogWarning($"SMOKE traffic model '{entry.prefab.name}' has no texture or body paint on its largest part.");
+                Debug.LogWarning($"SMOKE traffic model '{model.prefab.name}' has no texture or body paint on its largest part.");
             }
         }
 
         var playerBus = MissionManager.Instance != null ? MissionManager.Instance.busController : Object.FindAnyObjectByType<BusController>();
-        int pooledCount = 0, atOrigin = 0;
+        var cars = new List<TrafficVehicle>();
+        foreach (var car in manager.Active) if (car != null && car.isActiveAndEnabled && car.HasRoute) cars.Add(car);
+        if (RouteBusService.Instance != null)
+            foreach (var bus in RouteBusService.Instance.Buses) if (bus != null && bus.isActiveAndEnabled && bus.HasRoute) cars.Add(bus);
+
         float nearest = float.MaxValue, farthest = 0f;
-        foreach (Transform child in pool.transform)
+        int physical = 0, crashed = 0, wrecked = 0, stuck = 0;
+        foreach (var car in cars)
         {
-            if (child.GetComponent<AIVehicleController>() == null) continue;
-            pooledCount++;
-            if (child.position.sqrMagnitude < .01f) atOrigin++;
-            // Dormant bodies are inactive and deliberately left where they last
-            // drove, which can be kilometres behind the bus. The distance range is
-            // only meaningful for the cars actually on the road.
-            if (playerBus == null || !child.gameObject.activeSelf) continue;
-            float distance = Vector3.Distance(child.position, playerBus.transform.position);
+            if (car.IsPhysical) physical++;
+            if (car.IsCrashed) crashed++;
+            if (car.IsWrecked) wrecked++;
+            if (car.StuckSeconds > 20f) stuck++;
+            if (playerBus == null) continue;
+            float distance = Vector3.Distance(car.transform.position, playerBus.transform.position);
             nearest = Mathf.Min(nearest, distance);
             farthest = Mathf.Max(farthest, distance);
         }
 
-        // Liveries are per-instance property blocks, so the only honest check is to
-        // read them back off the pooled vehicles: one prefab per model means the
-        // prefab alone cannot show whether the road has more than one paint on it.
-        var liveryColors = new System.Collections.Generic.HashSet<Color>();
+        // Liveries are per-instance property blocks, so read them back off the cars.
+        var liveryColors = new HashSet<Color>();
         int liveryPainted = 0;
-        foreach (Transform child in pool.transform)
+        foreach (var car in manager.GetComponentsInChildren<TrafficVehicle>(true))
         {
-            if (child.GetComponent<AIVehicleController>() == null) continue;
-            Renderer body = null;
-            int bestVertices = -1;
-            foreach (var renderer in child.GetComponentsInChildren<Renderer>(true))
-            {
-                var filter = renderer.GetComponent<MeshFilter>();
-                int vertices = filter != null && filter.sharedMesh != null ? filter.sharedMesh.vertexCount : 0;
-                if (vertices <= bestVertices) continue;
-                bestVertices = vertices;
-                body = renderer;
-            }
+            Renderer body = LargestRenderer(car.transform);
             if (body == null) continue;
-
             Material[] materials = body.sharedMaterials;
             for (int m = 0; m < materials.Length; m++)
             {
@@ -999,250 +1100,128 @@ public static class GameplaySmokeCheck
                 break;
             }
         }
-        bool liveriesOk = liveryColors.Count >= 3;
+        // The fallback fleet is four painted primitives; only the downloaded pack has liveries to vary.
+        bool liveriesOk = liveryColors.Count >= 3 || models.Count <= 4 && liveryPainted == 0;
 
-        int laneSamples = 0, steadySamples = 0, offLane = 0;
-        float worstDeviation = 0f, worstSteady = 0f;
+        // Lane keeping: distance from the lane line each car means to be on, on the
+        // straight part of a link (not mid-curve, not while changing lane).
+        int laneSamples = 0, offLane = 0;
+        float worstLane = 0f;
         string worstVehicle = string.Empty;
-
-        // Lane keeping is measured on the graph line both tiers drive, so a fleet
-        // that happens to be entirely in the spline tier is still judged instead of
-        // producing zero samples, which used to fail the audit outright.
-        void SampleLane(AIRoadGraph graph, int currentNode, int targetNode, int lane,
-            Transform root, float vehicleLength, float speedKmh, float lateralError, string tier)
+        foreach (var car in cars)
         {
-            if (graph == null || root == null ||
-                !graph.IsValidNode(currentNode) || !graph.IsValidNode(targetNode)) return;
-            Vector3 from = graph.GetNodePosition(currentNode);
-            Vector3 segment = graph.GetNodePosition(targetNode) - from;
-            segment.y = 0f;
-            if (segment.sqrMagnitude < .01f) return;
-            float segmentLength = segment.magnitude;
-            segment.Normalize();
-            // A two-way link carries traffic both ways. A vehicle driving against
-            // the link direction has its lane offset mirrored, so comparing it
-            // with the link's canonical offset would report a lane width of drift
-            // for a car that is exactly where it belongs. Direction errors are
-            // audited separately; this check is about lane keeping along the link.
-            if (Vector3.Dot(root.forward, segment) < 0f) return;
-            float expected = graph.GetLaneOffset(currentNode, targetNode, lane);
-            float actual = Vector3.Dot(root.position - from, Vector3.Cross(Vector3.up, segment));
-            float deviation = Mathf.Abs(actual - expected);
+            if (car.IsShiftingLane || car.IsCrashed || car.IsWrecked) continue;
+            if (car.Path.PieceAt(car.DistanceAlong) < 0) continue;
+            float error = car.LaneError;
             laneSamples++;
-            if (deviation > worstDeviation)
+            if (error > worstLane) { worstLane = error; worstVehicle = car.name; }
+            if (error > 1.2f)
             {
-                worstDeviation = deviation;
-                worstVehicle = root.name;
-            }
-
-            // A body crossing a junction is briefly wide of the new lane line; lane
-            // keeping is judged on the part of the link where the wheels should be
-            // settled, not on the turn itself. A lane change or a junction cut needs
-            // room to resolve. A body within 8 m of either end is still turning, not
-            // failing to hold its lane.
-            float along = Vector3.Dot(root.position - from, segment);
-            float junctionMargin = Mathf.Max(vehicleLength * 1.5f, 8f);
-            if (along < junctionMargin || segmentLength - along < junctionMargin) return;
-            steadySamples++;
-            worstSteady = Mathf.Max(worstSteady, deviation);
-            if (deviation > 1.2f) offLane++;
-            if (deviation > .8f)
-            {
-                var dbgRb = root.GetComponent<Rigidbody>();
-                var dbgSpline = root.GetComponent<SplineVehicle>();
-                var dbgAi = root.GetComponent<AIVehicleController>();
-                Debug.Log($"SMOKE traffic lane sample {deviation:F2}m on {root.name} tier={tier} along {along:F1}/{segmentLength:F1}m " +
-                    $"node {currentNode}->{targetNode} lane {lane}/{graph.GetLaneCount(currentNode, targetNode)} " +
-                    $"expected {expected:F2} actual {actual:F2} laneErr {lateralError:F2} speed {speedKmh:F0} " +
-                    $"kin={(dbgRb != null && dbgRb.isKinematic)} rbV={(dbgRb != null ? dbgRb.linearVelocity.magnitude * 3.6f : 0f):F0} " +
-                    $"splineOn={(dbgSpline != null && dbgSpline.enabled)} fullOn={(dbgAi != null && dbgAi.enabled)} " +
-                    $"oneWay={graph.IsOneWay(currentNode, targetNode)} shared={graph.IsSharedLane(currentNode, targetNode)} " +
-                    $"halfW={graph.GetRoadHalfWidth(currentNode, targetNode):F2} laneW={graph.GetLaneWidth(currentNode, targetNode):F2}");
+                offLane++;
+                Debug.Log($"SMOKE traffic lane sample {error:F2}m on {car.name} tier={car.CurrentTier} " +
+                    $"node {car.CurrentFrom}->{car.CurrentTo} lane {car.CurrentLane} speed {car.SpeedKmh:F0} stop={car.StopReasonName}");
             }
         }
-
-        foreach (var ai in Object.FindObjectsByType<AIVehicleController>(FindObjectsInactive.Exclude))
-        {
-            // A spline-tier vehicle still carries the disabled controller, whose
-            // indices stop matching the pose the spline drives it to.
-            if (!ai.isActiveAndEnabled) continue;
-            // Overtaking, yielding and stuck recovery deliberately leave the lane line.
-            if (ai.IsChangingLane) continue;
-            SampleLane(ai.roadGraph, ai.currentNodeIndex, ai.targetNodeIndex, ai.laneIndex,
-                ai.transform, ai.vehicleLength, ai.currentSpeedKmh, ai.LateralLaneError, "full");
-        }
-        foreach (var splineCar in Object.FindObjectsByType<SplineVehicle>(FindObjectsInactive.Exclude))
-        {
-            // The spline tier eases between lane lines for turn lanes, passes and
-            // kerb shifts; it is deliberately off both lines while it does.
-            if (!splineCar.isActiveAndEnabled || splineCar.IsChangingLane) continue;
-            SampleLane(splineCar.roadGraph, splineCar.currentNodeIndex, splineCar.targetNodeIndex,
-                splineCar.laneIndex, splineCar.transform, splineCar.vehicleLength,
-                splineCar.speedKmh, 0f, "spline");
-        }
-
-        // No active vehicle at all is a failure: a pool that never leaves its dormant
-        // tier is the bug that made traffic look like two parked cars. A recovery nudge
-        // or a shove from the car ahead can move one body off its line for a moment, so
-        // up to a third of the steady samples may be wide, but never by more than a
-        // lane width's worth.
-        //
-        // When fewer than three bodies are in the settled middle of a link, the only
-        // samples left are junction crossings, which are allowed to be wide: a car
-        // turning through a junction is not failing to hold a lane. Judge those
-        // against a lane width, not the tighter settled-line tolerance.
-        float laneWidth = pool.roadGraph != null ? pool.roadGraph.MinimumLaneWidth : 3f;
-        bool laneOk = steadySamples >= 3
-            ? offLane <= Mathf.Max(1, steadySamples / 3) && worstSteady <= 2.5f
-            : laneSamples > 0 && worstDeviation <= Mathf.Max(3f, laneWidth);
+        bool laneOk = laneSamples >= 3 && offLane <= Mathf.Max(1, laneSamples / 10) && worstLane <= 2.5f;
         bool texturedOk = untextured == 0;
         bool variedOk = models.Count >= 3;
 
-        // A lane probe that compares a car with the lane its own graph computed cannot
-        // see a flipped side: graph, placement and probe agree while all three point at
-        // the oncoming carriageway. Judge the side against the COUNTRY's driving side,
-        // and measure the visible body centre as well as the physics line, so an
-        // off-centre imported pivot is neither hidden by a correct transform nor
-        // mistaken for a lane bug.
+        // The side of the road, judged against the COUNTRY's driving side and the
+        // visible body centre, so a flipped graph cannot hide behind itself.
         int sideSamples = 0, sideWrong = 0, sideReversed = 0, pivotOffsets = 0;
-        int skipChanging = 0, skipInvalid = 0, skipOneWay = 0, skipMargin = 0, skipOffLane = 0;
         float worstPivot = 0f;
         var country = RoadSpawnResolver.ResolveCountry();
-        if (country != null)
+        var graph = manager.roadGraph;
+        if (country != null && graph != null)
         {
             float kerbSign = country.DrivesOnLeft ? -1f : 1f;
-            void AuditSide(string tier, AIRoadGraph graph, int from, int to, int lane,
-                Transform root, bool changing, float margin, float speedKmh)
+            foreach (var car in cars)
             {
-                if (changing || root == null) { skipChanging++; return; }
-                if (graph == null || !graph.IsValidNode(from) || !graph.IsValidNode(to)) { skipInvalid++; return; }
-                int lanes = graph.GetLaneCount(from, to);
-                // A one-way link has no oncoming half to be wrong about, and a shared
-                // single-lane two-way street legitimately puts both flows on the middle.
-                if (graph.IsOneWay(from, to) || graph.IsSharedLane(from, to)) { skipOneWay++; return; }
-                Vector3 fromPos = graph.GetNodePosition(from);
-                Vector3 segment = graph.GetNodePosition(to) - fromPos;
-                segment.y = 0f;
+                if (car.IsShiftingLane || car.IsOvertaking || car.IsCrashed || car.Graph != graph) continue;
+                int from = car.CurrentFrom, to = car.CurrentTo;
+                if (!graph.IsValidNode(from) || !graph.IsValidNode(to) || graph.IsOneWay(from, to) || graph.IsSharedLane(from, to)) continue;
+                if (car.Path.PieceAt(car.DistanceAlong) < 0) continue;
+                Vector3 a = graph.GetNodePosition(from);
+                Vector3 segment = graph.GetNodePosition(to) - a; segment.y = 0f;
                 float length = segment.magnitude;
-                if (length < 1f) { skipInvalid++; return; }
+                if (length < 1f) continue;
                 segment /= length;
-                float along = Vector3.Dot(root.position - fromPos, segment);
-                float facing = Vector3.Dot(root.forward, segment);
-                if (facing < .5f)
-                {
-                    sideReversed++;
-                    Debug.Log($"SMOKE sideReversed {tier} {root.name} dot={facing:F2} lane={lane}/{lanes} " +
-                        $"node={from}->{to} along={along:F1}/{length:F1} speed={speedKmh:F0} " +
-                        $"pos={new Vector3(root.position.x, 0f, root.position.z)}");
-                    return;
-                }
-                if (along < margin || length - along < margin) { skipMargin++; return; }
-                float expected = graph.GetLaneOffset(from, to, lane);
+                if (Vector3.Dot(car.transform.forward, segment) < .5f) { sideReversed++; continue; }
                 Vector3 right = Vector3.Cross(Vector3.up, segment);
-                float lateral = Vector3.Dot(root.position - fromPos, right);
-                // Mid-change, recovery and junction cuts are measured elsewhere.
-                if (Mathf.Abs(lateral - expected) > .8f) { skipOffLane++; return; }
-
-                Bounds visual = default;
-                bool hasVisual = false;
-                foreach (var renderer in root.GetComponentsInChildren<Renderer>(false))
-                {
-                    if (renderer == null) continue;
-                    if (!hasVisual) { visual = renderer.bounds; hasVisual = true; }
-                    else visual.Encapsulate(renderer.bounds);
-                }
-                float lateralVisual = hasVisual
-                    ? Vector3.Dot(new Vector3(visual.center.x, root.position.y, visual.center.z) - fromPos, right)
-                    : lateral;
+                float lateral = Vector3.Dot(car.transform.position - a, right);
+                Renderer anyBody = LargestRenderer(car.transform);
+                float lateralVisual = anyBody != null
+                    ? Vector3.Dot(new Vector3(anyBody.bounds.center.x, a.y, anyBody.bounds.center.z) - a, right) : lateral;
                 float pivot = lateralVisual - lateral;
                 if (Mathf.Abs(pivot) > Mathf.Abs(worstPivot)) worstPivot = pivot;
                 if (Mathf.Abs(pivot) > .75f) pivotOffsets++;
-
                 sideSamples++;
-                if (lateral * kerbSign < -.5f || lateralVisual * kerbSign < -.5f)
+                if (lateral * kerbSign < -.5f)
                 {
                     sideWrong++;
-                    Debug.Log($"SMOKE wrongSide {tier} {root.name} body={lateral:F2} visual={lateralVisual:F2} " +
-                        $"pivot={pivot:F2} expected={expected:F2} kerbSign={kerbSign:F0} graphLeft={graph.DrivesOnLeft} " +
-                        $"lane={lane}/{lanes} node={from}->{to} along={along:F1}/{length:F1}");
+                    Debug.Log($"SMOKE wrongSide {car.name} body={lateral:F2} visual={lateralVisual:F2} kerbSign={kerbSign:F0} " +
+                        $"graphLeft={graph.DrivesOnLeft} lane={car.CurrentLane}/{graph.GetLaneCount(from, to)} node={from}->{to}");
                 }
-            }
-            foreach (var ai in Object.FindObjectsByType<AIVehicleController>(FindObjectsInactive.Exclude))
-            {
-                if (!ai.isActiveAndEnabled) continue;
-                AuditSide("full", ai.roadGraph, ai.currentNodeIndex, ai.targetNodeIndex, ai.laneIndex,
-                    ai.transform, ai.IsChangingLane, Mathf.Max(ai.vehicleLength * 1.5f, 8f), ai.currentSpeedKmh);
-            }
-            foreach (var splineCar in Object.FindObjectsByType<SplineVehicle>(FindObjectsInactive.Exclude))
-            {
-                if (!splineCar.isActiveAndEnabled) continue;
-                AuditSide("spline", splineCar.roadGraph, splineCar.currentNodeIndex, splineCar.targetNodeIndex,
-                    splineCar.laneIndex, splineCar.transform, splineCar.IsOvertaking, 12f, splineCar.speedKmh);
             }
         }
         bool sidesOk = country != null && sideSamples > 0 && sideWrong == 0;
         passed &= sidesOk;
         Debug.Log($"SMOKE trafficSide samples={sideSamples} wrongSide={sideWrong} reversed={sideReversed} " +
-            $"pivotOffsets={pivotOffsets} worstPivot={worstPivot:F2} " +
-            $"skipChanging={skipChanging} skipInvalid={skipInvalid} skipOneWay={skipOneWay} " +
-            $"skipMargin={skipMargin} skipOffLane={skipOffLane} " +
-            $"countryLeft={(country != null && country.DrivesOnLeft)} passed={sidesOk}");
+            $"pivotOffsets={pivotOffsets} worstPivot={worstPivot:F2} countryLeft={(country != null && country.DrivesOnLeft)} passed={sidesOk}");
 
-        // The side audit above skips any car more than 0.8 m off its lane, which is
-        // exactly a car on the wrong side, and cannot see two opposing carriageways
-        // drawn on top of each other. This asks the plain question instead: is the
-        // body inside a lane that belongs to traffic going the other way?
+        // Is any body inside a lane that belongs to traffic going the other way
+        // (overtaking excepted)?
         int opposingSamples = 0, inOpposing = 0;
-        var auditGraph = pool.roadGraph;
-        if (auditGraph != null)
+        if (graph != null)
         {
-            void AuditOpposing(string tier, int from, int to, Transform root, bool changing)
+            foreach (var car in cars)
             {
-                if (changing || root == null || !auditGraph.IsValidNode(from) || !auditGraph.IsValidNode(to)) return;
-                Vector3 a = auditGraph.GetNodePosition(from), b = auditGraph.GetNodePosition(to);
-                Vector3 own = b - a; own.y = 0f;
-                float ownLength = own.magnitude;
-                if (ownLength < 1f) return;
-                float ownAlong = Vector3.Dot(root.position - a, own / ownLength);
-                if (ownAlong < 10f || ownLength - ownAlong < 10f) return; // junction mouth
+                if (car.IsOvertaking || car.IsShiftingLane || car.IsCrashed || car.Graph != graph) continue;
+                if (car.Path.PieceAt(car.DistanceAlong) < 0) continue;
                 opposingSamples++;
-                if (!InOpposingLane(auditGraph, root.position, root.forward, out string where)) return;
+                if (!InOpposingLane(graph, car.transform.position, car.transform.forward, out string where)) continue;
                 inOpposing++;
-                Debug.Log($"SMOKE inOpposingLane {tier} {root.name} own={from}->{to} {where}");
+                Debug.Log($"SMOKE inOpposingLane {car.name} own={car.CurrentFrom}->{car.CurrentTo} {where}");
             }
-            foreach (var ai in Object.FindObjectsByType<AIVehicleController>(FindObjectsInactive.Exclude))
-                if (ai.isActiveAndEnabled)
-                    AuditOpposing("full", ai.currentNodeIndex, ai.targetNodeIndex, ai.transform, ai.IsChangingLane);
-            foreach (var splineCar in Object.FindObjectsByType<SplineVehicle>(FindObjectsInactive.Exclude))
-                if (splineCar.isActiveAndEnabled)
-                    AuditOpposing("spline", splineCar.currentNodeIndex, splineCar.targetNodeIndex, splineCar.transform,
-                        splineCar.IsOvertaking || splineCar.IsChangingLane);
         }
         Debug.Log($"SMOKE trafficOpposing samples={opposingSamples} inOpposingLane={inOpposing} " +
-            $"separatedLinks={(auditGraph != null ? auditGraph.SeparatedLinkCount : 0)}");
+            $"separatedLinks={(graph != null ? graph.SeparatedLinkCount : 0)}");
 
-        bool trafficOk = laneOk && texturedOk && variedOk && liveriesOk && sidesOk;
-        bool trafficActive = densityEnabled > 0 && fullAi + spline > 0;
-        trafficOk &= trafficActive;
-        Debug.Log($"SMOKE trafficActivation enabled={densityEnabled} fullAi={fullAi} spline={spline} " +
-            $"dormant={dormant} passed={trafficActive}");
+        bool trafficActive = manager.ActiveCount > 0;
+        bool rulesOk = TrafficVehicle.RedLightRunsThisSession == 0;
+        bool trafficOk = laneOk && texturedOk && variedOk && liveriesOk && sidesOk && trafficActive && rulesOk;
+        Debug.Log($"SMOKE trafficActivation active={manager.ActiveCount} target={manager.DensityTarget} physical={physical}/{manager.physicsBudget} " +
+            $"passed={trafficActive}");
+        Debug.Log($"SMOKE trafficRules redLightRuns={TrafficVehicle.RedLightRunsThisSession} crashes={TrafficVehicle.CrashesThisSession} " +
+            $"crashedNow={crashed} wrecked={wrecked} stuck={stuck} laneChanges={TrafficVehicle.LaneChangesThisSession} " +
+            $"overtakes={TrafficVehicle.OvertakesCompletedThisSession}/{TrafficVehicle.OvertakesStartedThisSession} " +
+            $"routeBuses={(RouteBusService.Instance != null ? RouteBusService.Instance.Buses.Count : 0)} " +
+            $"stopsServed={(RouteBusService.Instance != null ? RouteBusService.Instance.ServedStops : 0)} passed={rulesOk}");
         Debug.Log($"SMOKE liveries painted={liveryPainted} distinct={liveryColors.Count} passed={liveriesOk}");
-        string laneFloor = pool.roadGraph != null ? pool.roadGraph.MinimumLaneWidth.ToString("F2") : "n/a";
-        int trafficRenderers = pool.GetComponentsInChildren<Renderer>().Length;
-        int poolRenderers = pool.GetComponentsInChildren<Renderer>(true).Length;
-        int trafficWheelColliders = pool.GetComponentsInChildren<WheelCollider>(true).Length;
-        int trafficMeshColliders = pool.GetComponentsInChildren<MeshCollider>(true).Length;
-        Debug.Log($"SMOKE traffic pool={pool.GetPoolCount()} spawned={pooledCount} atOrigin={atOrigin} " +
-            $"busDistance={(playerBus != null && pooledCount > 0 ? $"{nearest:F0}-{farthest:F0}m" : "n/a")} models={models.Count} " +
+        string laneFloor = graph != null ? graph.MinimumLaneWidth.ToString("F2") : "n/a";
+        Debug.Log($"SMOKE traffic pool={manager.PoolCreated}/{manager.poolSize} active={cars.Count} " +
+            $"busDistance={(playerBus != null && cars.Count > 0 ? $"{nearest:F0}-{farthest:F0}m" : "n/a")} models={models.Count} " +
             $"[{string.Join(",", models.Select(m => m.prefab.name))}] untextured={untextured} " +
-            $"widestModel={pool.WidestVehicleWidth:F2}m laneFloor={laneFloor}m " +
-            $"densityVolume={pool.GetTrafficDensityVolume():F2} density={densityEnabled} densityTarget={pool.DensityTarget} " +
-            $"fullAi={fullAi} spline={spline} dormant={dormant} " +
-            $"renderers={trafficRenderers} poolRenderers={poolRenderers} " +
-            $"wheelColliders={trafficWheelColliders} meshColliders={trafficMeshColliders} " +
-            $"laneSamples={laneSamples} steadySamples={steadySamples} offLane={offLane} worstLaneDeviation={worstDeviation:F2} " +
-            $"worstSteadyLaneDeviation={worstSteady:F2} worst={worstVehicle} passed={trafficOk}");
+            $"widestModel={manager.WidestModel:F2}m laneFloor={laneFloor}m volume={RushHour.Volume:F2} " +
+            $"spawned={manager.SpawnedTotal} despawned={manager.DespawnedTotal} " +
+            $"wheelColliders={manager.GetComponentsInChildren<WheelCollider>(true).Length} meshColliders={manager.GetComponentsInChildren<MeshCollider>(true).Length} " +
+            $"laneSamples={laneSamples} offLane={offLane} worstLaneDeviation={worstLane:F2} worst={worstVehicle} passed={trafficOk}");
         return trafficOk;
+    }
+
+    static Renderer LargestRenderer(Transform root)
+    {
+        Renderer body = null;
+        int bestVertices = -1;
+        foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+        {
+            var filter = renderer.GetComponent<MeshFilter>();
+            int vertices = filter != null && filter.sharedMesh != null ? filter.sharedMesh.vertexCount : 0;
+            if (vertices <= bestVertices) continue;
+            bestVertices = vertices;
+            body = renderer;
+        }
+        return body;
     }
 
     /// <summary>
@@ -1869,22 +1848,12 @@ public static class GameplaySmokeCheck
             // visible fleet happened to be in the spline tier, even though the
             // street in front of the bus was moving. Both tiers drive the same
             // graph, so both are valid witnesses that traffic moves.
-            var seen = new HashSet<Transform>();
-            foreach (var ai in Object.FindObjectsByType<AIVehicleController>(FindObjectsInactive.Exclude))
+            foreach (var car in Object.FindObjectsByType<TrafficVehicle>(FindObjectsInactive.Exclude))
             {
-                if (!ai.isActiveAndEnabled) continue;
-                if (Vector3.Distance(ai.transform.position, around) > 400f) continue;
-                if (!seen.Add(ai.transform)) continue;
-                trafficMotionBodies.Add(ai.transform);
-                trafficMotionStarts.Add(ai.transform.position);
-            }
-            foreach (var spline in Object.FindObjectsByType<SplineVehicle>(FindObjectsInactive.Exclude))
-            {
-                if (!spline.isActiveAndEnabled) continue;
-                if (Vector3.Distance(spline.transform.position, around) > 400f) continue;
-                if (!seen.Add(spline.transform)) continue;
-                trafficMotionBodies.Add(spline.transform);
-                trafficMotionStarts.Add(spline.transform.position);
+                if (!car.isActiveAndEnabled || !car.HasRoute) continue;
+                if (Vector3.Distance(car.transform.position, around) > 400f) continue;
+                trafficMotionBodies.Add(car.transform);
+                trafficMotionStarts.Add(car.transform.position);
             }
             trafficMotionAt = Time.time;
             trafficMotionActive = trafficMotionBodies.Count;

@@ -226,32 +226,4 @@ public class DashboardControlsTests
         Assert.Greater(MobileControlsUI.PressPunchScale(0.22f), 1f, "springs past rest");
         Assert.AreEqual(1f, MobileControlsUI.PressPunchScale(0.3f));
     }
-
-    // ── Traffic reading the indicator ──────────────────────────────────
-
-    [Test]
-    public void TrafficSeesABusSignallingIntoItsLane()
-    {
-        // Left-hand traffic: the stop is on the left, so a bus pulling out signals right.
-        Vector3 car = Vector3.zero, forward = Vector3.forward;
-        Vector3 bus = new Vector3(-3.2f, 0f, 14f);
-        Assert.IsTrue(DriverBehaviour.IsBusSignallingIntoLane(car, forward, bus, forward, Vector3.zero, 12f, 1.75f, 1));
-        Assert.IsFalse(DriverBehaviour.IsBusSignallingIntoLane(car, forward, bus, forward, Vector3.zero, 12f, 1.75f, -1), "signalling away");
-        Assert.IsFalse(DriverBehaviour.IsBusSignallingIntoLane(car, forward, bus, forward, Vector3.zero, 12f, 1.75f, 0));
-        Assert.IsFalse(DriverBehaviour.IsBusSignallingIntoLane(car, forward, bus, -forward, Vector3.zero, 12f, 1.75f, 1), "facing the other way");
-        Assert.IsFalse(DriverBehaviour.IsBusSignallingIntoLane(car, forward, new Vector3(-3.2f, 0f, 90f), forward, Vector3.zero, 12f, 1.75f, 1), "too far ahead");
-        Assert.IsFalse(DriverBehaviour.IsBusSignallingIntoLane(car, forward, new Vector3(-0.3f, 0f, 14f), forward, Vector3.zero, 12f, 1.75f, 1), "already in the lane");
-    }
-
-    [Test]
-    public void SignalWinsOverAllButAggressiveDrivers()
-    {
-        var assertive = DriverBehaviour.Create(DriverTemperament.Assertive, 1); assertive.yieldsToBus = false;
-        var aggressive = DriverBehaviour.Create(DriverTemperament.Aggressive, 1); aggressive.yieldsToBus = false;
-        Assert.IsFalse(DriverBehaviour.YieldsToBus(assertive, false));
-        Assert.IsTrue(DriverBehaviour.YieldsToBus(assertive, true));
-        Assert.IsFalse(DriverBehaviour.YieldsToBus(aggressive, true));
-        Assert.Greater(DriverBehaviour.SignalPatienceSeconds(DriverBehaviour.Create(DriverTemperament.Cautious, 1)),
-            DriverBehaviour.SignalPatienceSeconds(assertive));
-    }
 }

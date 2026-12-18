@@ -135,13 +135,38 @@ public class RouteGhostRecorder : MonoBehaviour
         ghost.SetActive(elapsed <= playback.frames[playback.frames.Count - 1].time + 1f);
     }
 
+    /// <summary>
+    /// The ghost is a see-through copy of the player's own bus model (its imported
+    /// body, every part drawn in the translucent ghost material), not a box.
+    /// </summary>
     void EnsureGhost()
     {
         if (ghost == null)
         {
-            ghost = GameObject.CreatePrimitive(PrimitiveType.Cube); ghost.name = "Best Route Ghost"; ghost.transform.localScale = new Vector3(2.45f, 3.1f, 10.5f); Destroy(ghost.GetComponent<Collider>());
+            Transform model = bus != null ? (bus.modelRoot != null ? bus.modelRoot : bus.transform) : null;
+            if (model == null) return;
+            ghost = new GameObject("Best Route Ghost");
             Shader shader = BuiltInShaders.Overlay;
-            if (shader != null) { ghostMaterial = new Material(shader); ghostMaterial.color = new Color(0.1f, 0.9f, 1f, 0.28f); ghostMaterial.renderQueue = 3000; ghost.GetComponent<Renderer>().material = ghostMaterial; }
+            if (shader != null) { ghostMaterial = new Material(shader); ghostMaterial.color = new Color(0.1f, 0.9f, 1f, 0.28f); ghostMaterial.renderQueue = 3000; }
+            foreach (var filter in model.GetComponentsInChildren<MeshFilter>(true))
+            {
+                var source = filter.GetComponent<MeshRenderer>();
+                if (source == null || filter.sharedMesh == null || !source.enabled || filter.gameObject.name.Contains("_LOD")) continue;
+                var part = new GameObject(filter.gameObject.name);
+                part.transform.SetParent(ghost.transform, false);
+                // Bus-local placement, so the copy sits where the real body does.
+                Matrix4x4 local = bus.transform.worldToLocalMatrix * filter.transform.localToWorldMatrix;
+                part.transform.localPosition = local.GetColumn(3);
+                part.transform.localRotation = local.rotation;
+                part.transform.localScale = local.lossyScale;
+                part.AddComponent<MeshFilter>().sharedMesh = filter.sharedMesh;
+                var renderer = part.AddComponent<MeshRenderer>();
+                var materials = new Material[filter.sharedMesh.subMeshCount];
+                for (int i = 0; i < materials.Length; i++) materials[i] = ghostMaterial;
+                renderer.sharedMaterials = materials;
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                renderer.receiveShadows = false;
+            }
         }
         ghost.SetActive(true);
     }

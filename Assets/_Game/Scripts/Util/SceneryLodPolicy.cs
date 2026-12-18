@@ -28,6 +28,21 @@ public static class SceneryLodPolicy
     public const float PropLod1ScreenHeight = 0.030f;
     public const float PropLod2ScreenHeight = 0.012f;
 
+    // Baked levels (the real model simplified): where a building, a street prop and
+    // a vehicle step down to about a third, then a tenth, of its triangles, and
+    // where it is finally culled as a speck. Measured against the group's largest
+    // dimension, so a 20 m building switches at about 145 m and 430 m, a 5 m signal
+    // at about 45 m and 140 m, and a car at about 35 m and 110 m.
+    public const float BakedBuildingLod1ScreenHeight = 0.12f;
+    public const float BakedBuildingLod2ScreenHeight = 0.04f;
+    public const float BakedBuildingCullScreenHeight = 0.004f;
+    public const float BakedPropLod1ScreenHeight = 0.10f;
+    public const float BakedPropLod2ScreenHeight = 0.03f;
+    public const float BakedPropCullScreenHeight = 0.006f;
+    public const float BakedVehicleLod1ScreenHeight = 0.12f;
+    public const float BakedVehicleLod2ScreenHeight = 0.04f;
+    public const float BakedVehicleCullScreenHeight = 0.008f;
+
     // A mesh below this cost is already as cheap as its own box proxy. Adding a
     // LODGroup to a few dozen procedural quads would cost more than it saves.
     public const int BuildingLodTriangleThreshold = 1500;

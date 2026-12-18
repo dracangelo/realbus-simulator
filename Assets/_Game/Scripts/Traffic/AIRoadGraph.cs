@@ -38,7 +38,7 @@ public class AIRoadGraph : MonoBehaviour
     [Tooltip("Which side of a two-way road this graph's traffic keeps to. Synced from the active city's country when the graph is bound; defaulted to left because the shipped scene opens in Kenya.")]
     public bool drivesOnLeft = true;
 
-    [Tooltip("Runtime floor for lane spacing. VehiclePool raises this to the widest traffic model it actually spawns, so a bus or wide car never hangs over the centre line or the pavement.")]
+    [Tooltip("Runtime floor for lane spacing. TrafficManager raises this to the widest traffic model it actually spawns, so a bus or wide car never hangs over the centre line or the pavement.")]
     [SerializeField] float minimumLaneWidth = MinLaneWidth;
 
     public int NodeCount => nodes != null ? nodes.Length : 0;

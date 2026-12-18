@@ -30,6 +30,9 @@ public static class BusStopPlatformRegistry
     /// <summary>Every registered waiting area, for street dressing that must keep clear of stops.</summary>
     public static IEnumerable<Anchor> All => anchors.Values;
 
+    /// <summary>The stop indices that have an anchor, in no particular order.</summary>
+    public static IEnumerable<int> Indices => anchors.Keys;
+
     public static void Clear()
     {
         anchors.Clear();

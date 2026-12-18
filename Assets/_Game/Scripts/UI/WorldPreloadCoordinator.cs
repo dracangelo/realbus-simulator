@@ -125,7 +125,7 @@ public class WorldPreloadCoordinator : MonoBehaviour
         OSMRoadMeshBuilder roads = null;
         OSMBuildingMeshBuilder buildings = null;
         ProceduralBuildingFill infill = null;
-        VehiclePool traffic = null;
+        TrafficManager traffic = null;
         LiveCityStreamer scenery = null;
         bool mapReady = false, roadsReady = false, buildingsReady = false;
         bool infillReady = false, trafficReady = false, sceneryReady = false, detailReady = false;
@@ -143,7 +143,7 @@ public class WorldPreloadCoordinator : MonoBehaviour
             if (roads == null) roads = OSMRoadMeshBuilder.Instance;
             if (buildings == null) buildings = OSMBuildingMeshBuilder.Instance;
             if (infill == null && buildings != null) infill = buildings.GetComponent<ProceduralBuildingFill>();
-            if (traffic == null) traffic = FindAnyObjectByType<VehiclePool>();
+            if (traffic == null) traffic = FindAnyObjectByType<TrafficManager>();
             if (scenery == null) scenery = FindAnyObjectByType<LiveCityStreamer>();
             if (detail == null) detail = NearFieldAssetWarmup.EnsureExists();
 

@@ -299,10 +299,10 @@ public class RealBusAudioManager : MonoBehaviour
 
         Vector3 busPos = bus.transform.position;
         Vector3 busVel = bus.Rigidbody != null ? bus.Rigidbody.linearVelocity : Vector3.zero;
-        IReadOnlyList<TrafficParticipant> traffic = TrafficParticipant.Active;
+        IReadOnlyList<RoadUser> traffic = RoadUser.Active;
         for (int i = 0; i < traffic.Count; i++)
         {
-            TrafficParticipant other = traffic[i];
+            RoadUser other = traffic[i];
             if (other == null || other.IsPlayerVehicle || other.length < 6.5f) continue;
             Vector3 rel = other.transform.position - busPos;
             if (rel.sqrMagnitude > 80f * 80f) continue;

@@ -42,7 +42,7 @@ public class TrafficPoliceDirector : MonoBehaviour
             nextScanAt = Time.time + RescanSeconds;
         }
 
-        var player = TrafficParticipant.Player;
+        var player = RoadUser.Player;
         Vector3 bus = player != null ? player.transform.position : Vector3.zero;
         PickPosts(player != null && RushHour.PoliceOnDuty(RushHour.Volume), bus);
 
@@ -56,7 +56,11 @@ public class TrafficPoliceDirector : MonoBehaviour
             posted.Remove(junction);
         }
         foreach (var junction in wanted)
-            if (!posted.ContainsKey(junction)) posted[junction] = TrafficPoliceOfficer.Post(junction);
+        {
+            if (posted.ContainsKey(junction)) continue;
+            var officer = TrafficPoliceOfficer.Post(junction);
+            if (officer != null) posted[junction] = officer; // no officer model: the junction keeps its signals
+        }
 
         Announce(player, bus);
     }
@@ -77,7 +81,7 @@ public class TrafficPoliceDirector : MonoBehaviour
     }
 
     /// <summary>A one-line heads-up the first time the bus nears a manned junction.</summary>
-    void Announce(TrafficParticipant player, Vector3 bus)
+    void Announce(RoadUser player, Vector3 bus)
     {
         if (player == null) return;
         foreach (var junction in posted.Keys)

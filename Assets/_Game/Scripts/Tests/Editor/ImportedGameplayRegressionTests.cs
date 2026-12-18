@@ -156,21 +156,6 @@ public class ImportedGameplayRegressionTests
             "both links must put the kerb lane on their own driving side");
     }
 
-    /// <summary>
-    /// A body whose steering target is behind it must slow to a crawl instead of
-    /// holding cruise, so a bad turn cannot carry it sideways across the road. The
-    /// rule is shared by both simulation tiers.
-    /// </summary>
-    [Test]
-    public void HardTurnLimit_CreepsInsteadOfHoldingCruise()
-    {
-        Assert.That(AIVehicleController.HardTurnSpeedLimitKmh(50f, 1f), Is.EqualTo(50f).Within(.001f));
-        Assert.That(AIVehicleController.HardTurnSpeedLimitKmh(50f, .34f), Is.LessThan(14f));
-        Assert.That(AIVehicleController.HardTurnSpeedLimitKmh(50f, 0f), Is.EqualTo(10.37f).Within(.05f));
-        Assert.That(AIVehicleController.HardTurnSpeedLimitKmh(50f, -1f), Is.EqualTo(0f).Within(.001f));
-        Assert.That(AIVehicleController.HardTurnSpeedLimitKmh(4f, -1f), Is.EqualTo(0f).Within(.001f));
-    }
-
     GameObject root;
 
     [SetUp] public void Setup() { root = new GameObject("Regression fixture"); }

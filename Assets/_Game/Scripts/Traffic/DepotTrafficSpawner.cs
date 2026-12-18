@@ -8,9 +8,9 @@ using UnityEngine;
 /// The depot's three lanes already form a circuit (street, entry driveway, entry
 /// aisle, U-turn, exit aisle, exit driveway, street), so the traffic is driven
 /// along an <see cref="AIRoadGraph"/> built from those lane points rather than from
-/// the city graph, which knows nothing about the yard. Movement is spline-based
-/// (<see cref="SplineVehicle"/>): the vehicles are scenery with a schedule, not
-/// physics actors that could shove the player's bus.
+/// the city graph, which knows nothing about the yard. The vehicles are ordinary
+/// <see cref="TrafficVehicle"/>s on a circuit mission, moved along their path
+/// (never promoted to physics): scenery with a schedule that keeps to the yard.
 ///
 /// The circuit is driven in ONE direction - street, yard, street - and a vehicle
 /// that reaches the far end is paused out of sight and re-enters from the top of
@@ -64,7 +64,7 @@ public class DepotTrafficSpawner : MonoBehaviour
     /// <summary>One yard vehicle and where it is in its schedule.</summary>
     class YardVehicle
     {
-        public SplineVehicle spline;
+        public TrafficVehicle vehicle;
         /// <summary>Time to re-enter from the top of the street, or -1 while driving.</summary>
         public float reenterAt = -1f;
         /// <summary>Stagger so two vehicles do not re-enter together.</summary>
@@ -72,8 +72,7 @@ public class DepotTrafficSpawner : MonoBehaviour
     }
 
     readonly List<YardVehicle> vehicles = new List<YardVehicle>();
-    Material bodyMaterial;
-    Material glassMaterial;
+    CircuitMission mission;
     Transform yard;
     AIRoadGraph graph;
     Vector2 yardHalfExtents;
@@ -126,6 +125,12 @@ public class DepotTrafficSpawner : MonoBehaviour
         Vector3 streetAxis = yardTransform.forward;
         Vector3 outward = Vector3.ProjectOnPlane(toKerb, streetAxis);
         if (outward.sqrMagnitude < 0.01f) outward = yardTransform.right;
+        // Arrive and leave the way the near lane actually flows: with the yard on
+        // the kerb side, that is the side traffic keeps to. Approach is the upstream
+        // end, departure downstream; laid the other way, yard vehicles drove the
+        // kerb lane head-on into the city traffic.
+        bool leftTraffic = RoadSpawnResolver.ResolveCountry()?.DrivesOnLeft ?? true;
+        streetAxis *= StreetFlowSign(streetAxis, outward, leftTraffic);
         Vector3 streetLane = outward.normalized * streetLaneOffsetMeters;
 
         Vector3 entryMouth = Flat(entry[0], groundY);
@@ -141,14 +146,14 @@ public class DepotTrafficSpawner : MonoBehaviour
         // that distance: the depot's own apron is registered in the road surface index,
         // so snapping them to the nearest asphalt pulls them into the yard. The city
         // rail in TrafficLane handles a body that ends up off the drawn road.
-        positions[StreetApproachNode] = streetBase + streetAxis * approachDistanceMeters;
+        positions[StreetApproachNode] = streetBase - streetAxis * approachDistanceMeters;
         positions[EntryMouthNode] = entryMouth;
         positions[EntryDeepNode] = Flat(entry[entry.Length - 1], groundY);
         positions[TurnInNode] = Flat(turn[1], groundY);
         positions[TurnOutNode] = Flat(turn[2], groundY);
         positions[ExitDeepNode] = Flat(exit[0], groundY);
         positions[ExitMouthNode] = exitMouth;
-        positions[StreetDepartureNode] = streetBase - streetAxis * approachDistanceMeters;
+        positions[StreetDepartureNode] = streetBase + streetAxis * approachDistanceMeters;
 
         graph = gameObject.GetComponent<AIRoadGraph>();
         if (graph == null) graph = gameObject.AddComponent<AIRoadGraph>();
@@ -170,6 +175,20 @@ public class DepotTrafficSpawner : MonoBehaviour
     }
 
     static Vector3 Flat(Vector3 point, float y) => new Vector3(point.x, y, point.z);
+
+    /// <summary>
+    /// +1 when traffic in the lane next to the yard flows along <paramref name="axis"/>,
+    /// -1 when it flows against it. <paramref name="outward"/> points from the yard to
+    /// the street; the yard is on the kerb side, which is the left of travel in a
+    /// left-hand-traffic country and the right in a right-hand one.
+    /// </summary>
+    public static float StreetFlowSign(Vector3 axis, Vector3 outward, bool leftTraffic)
+    {
+        // For travel along the axis the right-hand side is Cross(up, axis); the yard
+        // lies at -outward, so it is on the left when outward points to the right.
+        float yardOnLeft = Mathf.Sign(Vector3.Dot(Vector3.Cross(Vector3.up, axis), outward));
+        return leftTraffic ? yardOnLeft : -yardOnLeft;
+    }
 
     AIRoadGraph.RoadNode BuildNode(int index, Vector3 position, int next)
     {
@@ -204,16 +223,24 @@ public class DepotTrafficSpawner : MonoBehaviour
             if (vehicle == null) continue;
             vehicle.transform.SetParent(transform, true);
 
-            var spline = vehicle.GetComponent<SplineVehicle>();
             var entry = new YardVehicle
             {
-                spline = spline,
+                vehicle = vehicle.GetComponent<TrafficVehicle>(),
                 pause = respawnPauseSeconds + i * respawnPauseSeconds * 0.5f
             };
             vehicles.Add(entry);
 
             // One vehicle arrives from the street, the next is already in the yard
             // and drives out, so the depot reads as working from the first frame.
+            // With the player's bus in the yard the gate is shut, and a vehicle put
+            // on the street would only stand in the traffic lane: it waits off-stage.
+            bool gateShut = holdWhilePlayerBusInYard && IsInsideYard(PlayerBusPosition(), 3f);
+            if (i == 0 && gateShut)
+            {
+                entry.vehicle.gameObject.SetActive(false);
+                entry.reenterAt = Time.time + entry.pause;
+                continue;
+            }
             EnterCircuit(entry, i == 0 ? StreetApproachNode : EntryDeepNode, groundY);
         }
         activeVehicleCount = vehicles.Count;
@@ -221,16 +248,72 @@ public class DepotTrafficSpawner : MonoBehaviour
 
     void EnterCircuit(YardVehicle vehicle, int node, float groundY)
     {
-        if (vehicle == null || vehicle.spline == null || graph == null) return;
+        if (vehicle == null || vehicle.vehicle == null || graph == null) return;
+        if (mission == null) mission = new CircuitMission(this);
         int next = NextNode(node);
         Vector3 from = graph.GetNodePosition(node);
-        Vector3 to = graph.GetNodePosition(next);
-        vehicle.spline.transform.position = new Vector3(from.x, groundY, from.z);
-        vehicle.spline.transform.rotation = Quaternion.LookRotation(SafeDirection(to - from, yard), Vector3.up);
-        vehicle.spline.Init(graph, node, next, 0, cruiseSpeedKmh);
-        vehicle.spline.enabled = true;
+        vehicle.vehicle.gameObject.SetActive(true);
+        vehicle.vehicle.Mission = mission;
+        int seed = Random.Range(1, int.MaxValue);
+        vehicle.vehicle.Begin(graph, node, next, 0, new Vector3(from.x, groundY, from.z), 0f,
+            DriverStyle.For(DriverStyle.Kind.Cautious, VehicleClass.Car, .5f), seed);
         vehicle.reenterAt = -1f;
     }
+
+    /// <summary>Round the circuit in order, held at the gate while the player's bus is in the yard.</summary>
+    sealed class CircuitMission : ITrafficMission
+    {
+        readonly DepotTrafficSpawner spawner;
+        public CircuitMission(DepotTrafficSpawner spawner) { this.spawner = spawner; }
+        public int NextNode(TrafficVehicle vehicle, int from, int at) => at == StreetDepartureNode ? -1 : spawner.NextNode(at);
+        public int PreferredLane(TrafficVehicle vehicle, int from, int to) => 0;
+        public bool TryGetStop(TrafficVehicle vehicle, out Vector3 stopPoint, out float maxPullIn)
+        { stopPoint = default; maxPullIn = 0f; return false; }
+        public void OnStopReached(TrafficVehicle vehicle) { }
+        public bool Hold(TrafficVehicle vehicle)
+            => ShouldHoldTraffic(spawner.HoldingStreetTraffic, spawner.IsInsideYard(vehicle.transform.position, 0f)) ||
+               spawner.MustWaitToJoinStreet(vehicle);
+    }
+
+    /// <summary>
+    /// A vehicle leaving the yard gives way to the street, as anything coming out
+    /// of a driveway must: it waits at the mouth until nothing on the street will
+    /// reach the join within a few seconds.
+    /// </summary>
+    bool MustWaitToJoinStreet(TrafficVehicle vehicle)
+    {
+        if (vehicle.CurrentTo != ExitMouthNode || graph == null) return false;
+        Vector3 mouth = graph.GetNodePosition(ExitMouthNode);
+        Vector3 offset = mouth - vehicle.transform.position; offset.y = 0f;
+        if (offset.magnitude > vehicle.Length * .5f + 9f) return false;
+        return !StreetClear(mouth, 7f, 4.5f, vehicle.User);
+    }
+
+    /// <summary>
+    /// True when nothing outside the yard is within <paramref name="radius"/> of the
+    /// point now or will be within <paramref name="seconds"/> at its current velocity.
+    /// </summary>
+    bool StreetClear(Vector3 point, float radius, float seconds, RoadUser ignore)
+    {
+        RoadUser.Query(point, radius + 70f, streetUsers);
+        foreach (var other in streetUsers)
+        {
+            if (other == null || other == ignore || !other.isActiveAndEnabled) continue;
+            if (other.Vehicle != null && other.Vehicle.Graph == graph) continue; // yard traffic queues by itself
+            Vector3 p = other.transform.position, v = other.Velocity;
+            p.y = v.y = 0f;
+            Vector3 target = new Vector3(point.x, 0f, point.z);
+            float reach = radius + other.length * .5f;
+            for (float t = 0f; t <= seconds; t += .5f)
+            {
+                if ((p + v * t - target).sqrMagnitude < reach * reach) return false;
+                if (v.sqrMagnitude < .25f) break;
+            }
+        }
+        return true;
+    }
+
+    static readonly List<RoadUser> streetUsers = new List<RoadUser>(32);
 
     static Vector3 SafeDirection(Vector3 delta, Transform fallback)
     {
@@ -240,107 +323,48 @@ public class DepotTrafficSpawner : MonoBehaviour
     }
 
     /// <summary>
-    /// A yard vehicle. Traffic prefabs configured on the scene's <see cref="VehiclePool"/>
-    /// are preferred so the depot matches the city's traffic; when the pool has no
-    /// prefabs (an EditMode build, or an unconfigured scene) a low-poly vehicle is
-    /// built here, because depot traffic must never depend on optional packs.
+    /// A yard vehicle: one of the generated buses for the depot's bus, otherwise one
+    /// of the city traffic's cars, so the depot matches the street outside. Nothing is
+    /// made up when the catalog is missing; the vehicle is left out and that is logged.
     /// </summary>
     GameObject BuildVehicle(bool asBus)
     {
-        GameObject prefab = ResolveTrafficPrefab(asBus ? AIVehicleController.VehicleType.Bus : AIVehicleController.VehicleType.Car);
-        GameObject vehicle = prefab != null ? Instantiate(prefab) : BuildFallbackVehicle(asBus);
-        if (vehicle == null) return null;
-        vehicle.name = asBus ? "Depot_Traffic_Bus" : "Depot_Traffic_Vehicle";
-
-        // Yard traffic is moved along its circuit: anything that would drive,
-        // fall, or film itself is removed rather than fighting the spline.
-        foreach (var ai in vehicle.GetComponentsInChildren<AIVehicleController>(true)) BusDepotManager.DestroySafe(ai);
-        foreach (var bus in vehicle.GetComponentsInChildren<BusController>(true)) BusDepotManager.DestroySafe(bus);
-        foreach (var camera in vehicle.GetComponentsInChildren<Camera>(true)) BusDepotManager.DestroySafe(camera);
-        foreach (var body in vehicle.GetComponentsInChildren<Rigidbody>(true)) body.isKinematic = true;
-        // Yard traffic is scenery on a circuit, so the same player-only physics
-        // and presentation costs the city pool strips apply here too.
-        TrafficBodyOptimizer.Prepare(vehicle);
-
-        var spline = vehicle.GetComponent<SplineVehicle>();
-        if (spline == null) spline = vehicle.AddComponent<SplineVehicle>();
-        spline.accelKmhPerSec = 10f;
-        spline.brakeKmhPerSec = 16f;
-        spline.minHeadway = 9f;
-        spline.lookaheadNodes = NodeCount;
-        // Registered after the spline exists so the perception component sees it.
-        if (vehicle.GetComponent<TrafficParticipant>() == null) vehicle.AddComponent<TrafficParticipant>();
-        return vehicle;
-    }
-
-    GameObject ResolveTrafficPrefab(AIVehicleController.VehicleType type)
-    {
-        var pool = FindAnyObjectByType<VehiclePool>();
-        if (pool == null || pool.prefabs == null) return null;
-        for (int i = 0; i < pool.prefabs.Length; i++)
-            if (pool.prefabs[i] != null && pool.prefabs[i].prefab != null && pool.prefabs[i].type == type)
-                return pool.prefabs[i].prefab;
-        return null;
-    }
-
-    GameObject BuildFallbackVehicle(bool asBus)
-    {
-        EnsureVehicleMaterials();
-        var root = new GameObject(asBus ? "Depot traffic bus (fallback)" : "Depot traffic car (fallback)");
-        root.hideFlags = HideFlags.DontSave;
-
-        var body = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        body.name = "Body";
-        body.transform.SetParent(root.transform, false);
-        body.transform.localPosition = asBus ? new Vector3(0f, 1.6f, 0f) : new Vector3(0f, 0.55f, 0f);
-        body.transform.localScale = asBus ? new Vector3(2.5f, 2.9f, 10.5f) : new Vector3(1.8f, 0.75f, 4.2f);
-        Paint(body, bodyMaterial);
-
-        var cabin = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        cabin.name = "Cabin";
-        cabin.transform.SetParent(root.transform, false);
-        cabin.transform.localPosition = asBus ? new Vector3(0f, 2.9f, 3.4f) : new Vector3(0f, 1.2f, -0.2f);
-        cabin.transform.localScale = asBus ? new Vector3(2.4f, 0.6f, 2.2f) : new Vector3(1.55f, 0.6f, 1.7f);
-        BusDepotManager.DestroySafe(cabin.GetComponent<Collider>());
-        Paint(cabin, glassMaterial);
-
-        Vector3 wheelOffset = asBus ? new Vector3(1.3f, 0.5f, 3.2f) : new Vector3(0.85f, 0.33f, 1.4f);
-        float wheelRadius = asBus ? 0.5f : 0.33f;
-        foreach (var corner in new[] { new Vector2(-1f, -1f), new Vector2(1f, -1f), new Vector2(-1f, 1f), new Vector2(1f, 1f) })
+        GameObject prefab = asBus ? ResolveBusPrefab() : ResolveCarPrefab();
+        if (prefab == null)
         {
-            var wheel = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            wheel.name = "Wheel";
-            wheel.transform.SetParent(root.transform, false);
-            wheel.transform.localPosition = new Vector3(wheelOffset.x * corner.x, wheelOffset.y, wheelOffset.z * corner.y);
-            wheel.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-            wheel.transform.localScale = new Vector3(wheelRadius * 2f, wheelRadius * 0.4f, wheelRadius * 2f);
-            BusDepotManager.DestroySafe(wheel.GetComponent<Collider>());
-            Paint(wheel, glassMaterial);
+            Debug.LogError($"[DepotTraffic] No {(asBus ? "full-size bus" : "car")} in the traffic catalog for the depot yard. " +
+                "Run Tools > RealBus > Build Everything to build it from Assets/unity models.");
+            return null;
         }
-
-        var kinematic = root.AddComponent<Rigidbody>();
-        kinematic.isKinematic = true;
-        kinematic.useGravity = false;
-        return root;
+        TrafficVehicle traffic = TrafficManager.CreateVehicle(prefab, asBus ? VehicleClass.Bus : VehicleClass.Car,
+            vehicles.Count + 700, transform);
+        if (traffic == null) return null;
+        traffic.name = asBus ? "Depot_Traffic_Bus" : "Depot_Traffic_Vehicle";
+        return traffic.gameObject;
     }
 
-    void EnsureVehicleMaterials()
+    GameObject ResolveBusPrefab()
     {
-        if (bodyMaterial != null) return;
-        Shader shader = BuiltInShaders.Lit;
-        // A test build may ship none of those. A vehicle with unpainted primitives
-        // still drives its circuit, so this is not worth failing over.
-        if (shader == null) return;
-        bodyMaterial = new Material(shader) { name = "Depot_Traffic_Body" };
-        bodyMaterial.color = new Color(0.72f, 0.24f, 0.2f, 1f);
-        glassMaterial = new Material(shader) { name = "Depot_Traffic_Dark" };
-        glassMaterial.color = new Color(0.16f, 0.18f, 0.2f, 1f);
+        var catalog = TrafficCatalog.Load();
+        List<GameObject> buses = catalog != null ? catalog.FullSizeBuses() : null;
+        if (buses == null || buses.Count == 0) return null;
+        return buses[UnityEngine.Random.Range(0, buses.Count)];
     }
 
-    static void Paint(GameObject target, Material material)
+    GameObject ResolveCarPrefab()
     {
-        var renderer = target.GetComponent<Renderer>();
-        if (renderer != null && material != null) renderer.material = material;
+        var manager = TrafficManager.Instance;
+        var candidates = new List<GameObject>();
+        if (manager != null && manager.models != null)
+            foreach (var model in manager.models)
+                if (model != null && model.prefab != null && model.type == VehicleClass.Car)
+                    candidates.Add(model.prefab);
+        if (candidates.Count == 0)
+        {
+            var catalog = TrafficCatalog.Load();
+            if (catalog != null) candidates = catalog.ModelsOf(VehicleClass.Car);
+        }
+        return candidates.Count > 0 ? candidates[UnityEngine.Random.Range(0, candidates.Count)] : null;
     }
 
     void Update()
@@ -352,26 +376,37 @@ public class DepotTrafficSpawner : MonoBehaviour
         for (int i = 0; i < vehicles.Count; i++)
         {
             var vehicle = vehicles[i];
-            if (vehicle == null || vehicle.spline == null) continue;
+            if (vehicle == null || vehicle.vehicle == null) continue;
 
             // Between trips: wait out of sight, then come in from the top of the
             // street like the next bus on the timetable.
             if (vehicle.reenterAt >= 0f)
             {
                 if (Time.time >= vehicle.reenterAt)
-                    EnterCircuit(vehicle, StreetApproachNode, vehicle.spline.transform.position.y);
+                {
+                    // Never appear in front of a car already on the street, nor while
+                    // the gate is shut: it would only stand in the street lane.
+                    if (!HoldingStreetTraffic && StreetClear(approachPoint, 9f, 4f, vehicle.vehicle.User))
+                        EnterCircuit(vehicle, StreetApproachNode, vehicle.vehicle.transform.position.y);
+                    else vehicle.reenterAt = Time.time + 1f;
+                }
                 continue;
             }
 
-            if (vehicle.spline.currentNodeIndex == StreetDepartureNode)
+            // At the departure node: off the end of the street.
+            bool atEnd = vehicle.vehicle.CurrentTo == StreetDepartureNode &&
+                         Vector3.Distance(vehicle.vehicle.transform.position, graph.GetNodePosition(StreetDepartureNode)) <
+                         vehicle.vehicle.Length * .5f + 3f;
+            // Held outside a shut gate it would block the street indefinitely: once
+            // nobody can see it, it goes round the block instead.
+            bool waitingOutside = HoldingStreetTraffic && !IsInsideYard(vehicle.vehicle.transform.position, 0f) &&
+                                  !VisibleToCamera(vehicle.vehicle.transform.position);
+            if (atEnd || waitingOutside || !vehicle.vehicle.HasRoute)
             {
-                vehicle.spline.enabled = false;
+                vehicle.vehicle.End();
+                vehicle.vehicle.gameObject.SetActive(false);
                 vehicle.reenterAt = Time.time + vehicle.pause;
-                continue;
             }
-
-            bool hold = ShouldHoldTraffic(HoldingStreetTraffic, IsInsideYard(vehicle.spline.transform.position, 0f));
-            if (vehicle.spline.enabled == hold) vehicle.spline.enabled = !hold;
         }
     }
 
@@ -379,6 +414,14 @@ public class DepotTrafficSpawner : MonoBehaviour
     {
         if (playerBus == null) playerBus = FindAnyObjectByType<BusController>();
         return playerBus != null ? playerBus.transform.position : transform.position;
+    }
+
+    static bool VisibleToCamera(Vector3 point)
+    {
+        Camera camera = Camera.main;
+        if (camera == null) return false;
+        Vector3 view = camera.WorldToViewportPoint(point + Vector3.up);
+        return view.z > 0f && view.z < 200f && view.x > -.1f && view.x < 1.1f && view.y > -.1f && view.y < 1.1f;
     }
 
     /// <summary>True when a world position falls inside the yard this traffic serves.</summary>

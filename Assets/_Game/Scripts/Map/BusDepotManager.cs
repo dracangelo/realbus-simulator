@@ -1069,14 +1069,9 @@ public class BusDepotManager : MonoBehaviour
                 stopInstance.transform.localScale = Vector3.one * 1.6f;
                 ImportedMaterialPalette.ApplyFallback(stopInstance, importedPropFallbackColor);
             }
-            else
+            else if (i == 0)
             {
-                GameObject fallbackStop = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                fallbackStop.name = $"WheelStop_Bay_{i + 1}";
-                fallbackStop.transform.SetParent(parent, false);
-                fallbackStop.transform.localPosition = wheelStopLocal + Vector3.up * 0.08f;
-                fallbackStop.transform.localScale = new Vector3(2.4f, 0.16f, 0.28f);
-                if (curbMaterial != null) fallbackStop.GetComponent<Renderer>().material = curbMaterial;
+                Debug.LogError("[BusDepotManager] No imported wheel-stop model (Cocnrete+Parking+Stop), so the bays have none. Run Build Everything.");
             }
 
             // Bay 1 is player's assigned departure bay
@@ -1231,33 +1226,43 @@ public class BusDepotManager : MonoBehaviour
     }
 
     /// <summary>
-    /// The workshop the yard raises when the imported garage is refused. It answers
-    /// the same lane question as every other prop: the shed is walked outward until
-    /// it clears the aisles, and dropped rather than left standing in one. An
+    /// The workshop the yard raises when the imported garage is refused: the
+    /// imported building model that best fits a 12 x 8 m, 7 m high shed. It answers
+    /// the same lane question as every other prop: it is walked outward until it
+    /// clears the aisles, and dropped rather than left standing in one. An
     /// additional sweep walks it in the away-from-street direction when the
     /// previous-cleared position still overlaps the carriageway.
     /// </summary>
     void BuildProceduralGarageBuilding(Transform parent, Vector3 localPos, float awayLocalX = 0f)
     {
-        GameObject garage = null;
+        var catalog = Resources.Load<BuildingCatalog>("BuildingCatalog");
+        var fits = catalog != null ? ImportedBuildingFit.Rank(catalog.entries, 12f, 8f, 7f, 0u) : null;
+        if (fits == null || fits.Count == 0)
+        {
+            Debug.LogError("[BusDepotManager] No imported building model for the depot workshop. Run Build Everything.");
+            return;
+        }
+        BuildingCatalog.Entry entry = catalog.entries[fits[0].index];
+        Vector3 scale = fits[0].scale;
+
+        GameObject Spawn(Vector3 at)
+        {
+            var shed = Instantiate(entry.prefab, parent);
+            shed.name = "Depot_Workshop_Building";
+            shed.transform.localPosition = at;
+            shed.transform.localRotation = Quaternion.identity;
+            shed.transform.localScale = scale;
+            return shed;
+        }
+
         // Primary walk: clear the yard's own lanes.
         float outward = Mathf.Sign(localPos.x == 0f ? 1f : localPos.x);
         for (int step = 0; step <= 8; step++)
         {
-            garage = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            garage.name = "Depot_Workshop_Building";
-            garage.transform.SetParent(parent, false);
-            garage.transform.localPosition = localPos + new Vector3(outward * step, 0f, 0f) + Vector3.up * 3.5f;
-            garage.transform.localScale = new Vector3(12f, 7f, 8f);
-            if (!PropStandsInYardLane(garage) && !PropReachesStreet(garage))
-            {
-                Renderer rend = garage.GetComponent<Renderer>();
-                if (rend != null && curbMaterial != null) rend.material = curbMaterial;
-                return;
-            }
+            GameObject garage = Spawn(localPos + new Vector3(outward * step, 0f, 0f));
+            if (!PropStandsInYardLane(garage) && !PropReachesStreet(garage)) return;
             Debug.Log($"[BusDepotManager] Workshop moved {step + 1} m outward: the first spot stood in a yard lane.");
             DestroySafe(garage);
-            garage = null;
         }
 
         // Secondary walk: lane-cleared position still overlaps the street. Walk
@@ -1268,19 +1273,9 @@ public class BusDepotManager : MonoBehaviour
             float awaySign = Mathf.Sign(awayLocalX);
             for (int step = 1; step <= 12; step++)
             {
-                garage = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                garage.name = "Depot_Workshop_Building";
-                garage.transform.SetParent(parent, false);
-                garage.transform.localPosition = localPos + new Vector3(awaySign * step * 1.5f, 0f, 0f) + Vector3.up * 3.5f;
-                garage.transform.localScale = new Vector3(12f, 7f, 8f);
-                if (!PropStandsInYardLane(garage) && !PropReachesStreet(garage))
-                {
-                    Renderer rend = garage.GetComponent<Renderer>();
-                    if (rend != null && curbMaterial != null) rend.material = curbMaterial;
-                    return;
-                }
+                GameObject garage = Spawn(localPos + new Vector3(awaySign * step * 1.5f, 0f, 0f));
+                if (!PropStandsInYardLane(garage) && !PropReachesStreet(garage)) return;
                 DestroySafe(garage);
-                garage = null;
             }
         }
 
@@ -1309,16 +1304,24 @@ public class BusDepotManager : MonoBehaviour
                 continue;
             }
 
-            GameObject pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            // A real lamp column from the street-furniture pack.
+            GameObject lampPrefab = DepotLampPrefab();
+            if (lampPrefab == null)
+            {
+                if (i == 0) Debug.LogError("[BusDepotManager] No imported street light for the yard floodlights. Run Build Everything.");
+                break;
+            }
+            GameObject pole = Instantiate(lampPrefab, parent);
             pole.name = $"Depot_Floodlight_Pole_{i + 1}";
-            pole.transform.SetParent(parent, false);
-            pole.transform.localPosition = clearedLocal + Vector3.up * 4f;
-            pole.transform.localScale = new Vector3(0.35f, 4f, 0.35f);
-            DestroySafe(pole.GetComponent<Collider>());
+            pole.transform.localPosition = clearedLocal;
+            // Face the lamp arm into the yard.
+            Vector3 inward = -clearedLocal; inward.y = 0f;
+            pole.transform.localRotation = inward.sqrMagnitude > .01f ? Quaternion.LookRotation(inward.normalized, Vector3.up) : Quaternion.identity;
+            foreach (var poleCollider in pole.GetComponentsInChildren<Collider>(true)) DestroySafe(poleCollider);
 
             GameObject lightGo = new GameObject("Light");
             lightGo.transform.SetParent(pole.transform, false);
-            lightGo.transform.localPosition = Vector3.up * 0.95f;
+            lightGo.transform.localPosition = Vector3.up * 8f;
             Light lt = lightGo.AddComponent<Light>();
             lt.type = LightType.Point;
             lt.range = 28f;
@@ -1326,16 +1329,20 @@ public class BusDepotManager : MonoBehaviour
             lt.color = new Color(1f, 0.95f, 0.85f);
         }
 
-        // 3D Signboard for Bay 1 Dispatch, lifted clear of a bus roof so it reads as
-        // a gantry over the bay rather than something the bus has to drive around.
-        GameObject signBoard = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        signBoard.name = "Depot_Dispatch_Sign";
-        signBoard.transform.SetParent(parent, false);
-        signBoard.transform.localPosition = new Vector3(-(totalBays - 1) * 0.5f * bayWidth, 5f, bayRowZ);
-        signBoard.transform.localScale = new Vector3(4.2f, 0.9f, 0.15f);
-        DestroySafe(signBoard.GetComponent<Collider>());
-        Renderer signRend = signBoard.GetComponent<Renderer>();
-        if (signRend != null && stripeMaterial != null) signRend.material = stripeMaterial;
+    }
+
+    static GameObject DepotLampPrefab()
+    {
+        var catalog = Resources.Load<StreetFurnitureCatalog>("StreetFurnitureCatalog");
+        if (catalog == null || catalog.entries == null) return null;
+        GameObject any = null;
+        foreach (var entry in catalog.entries)
+        {
+            if (entry == null || entry.prefab == null || !StreetFurnitureCatalog.IsLamp(entry.item)) continue;
+            if (entry.item == StreetFurnitureCatalog.Item.LampHighwaySingle) return entry.prefab;
+            if (any == null) any = entry.prefab;
+        }
+        return any;
     }
 
     /// <summary>

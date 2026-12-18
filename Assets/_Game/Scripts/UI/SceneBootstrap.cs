@@ -558,13 +558,13 @@ public class SceneBootstrap : MonoBehaviour
     {
         if (!enableAiTraffic)
         {
-            Debug.Log("SceneBootstrap: AI traffic disabled. No VehiclePool or AIBusScheduleSpawner created.");
-            var existingPool = FindAnyObjectByType<VehiclePool>();
-            if (existingPool != null)
-                Destroy(existingPool.gameObject);
-            var existingBusSpawner = FindAnyObjectByType<AIBusScheduleSpawner>();
-            if (existingBusSpawner != null)
-                Destroy(existingBusSpawner.gameObject);
+            Debug.Log("SceneBootstrap: AI traffic disabled. No TrafficManager or RouteBusService created.");
+            var existingTraffic = FindAnyObjectByType<TrafficManager>();
+            if (existingTraffic != null)
+                Destroy(existingTraffic.gameObject);
+            var existingBuses = FindAnyObjectByType<RouteBusService>();
+            if (existingBuses != null)
+                Destroy(existingBuses.gameObject);
             return;
         }
 
@@ -572,55 +572,15 @@ public class SceneBootstrap : MonoBehaviour
         if (graph == null)
             return;
 
-        var pool = FindAnyObjectByType<VehiclePool>();
-        if (pool == null)
-        {
-            var go = new GameObject("VehiclePool");
-            pool = go.AddComponent<VehiclePool>();
-        }
+        var traffic = FindAnyObjectByType<TrafficManager>();
+        if (traffic == null)
+            traffic = new GameObject("TrafficManager").AddComponent<TrafficManager>();
+        traffic.roadGraph = graph;
 
-        pool.roadGraph = graph;
-        pool.allowAutoResolveRoadGraph = true;
-        ConfigureVehiclePoolPrefabs(pool);
-        ConfigureVehiclePoolDensity(pool);
-
-        var busSpawner = FindAnyObjectByType<AIBusScheduleSpawner>();
-        if (busSpawner == null)
-        {
-            var go = new GameObject("AIBusScheduleSpawner");
-            busSpawner = go.AddComponent<AIBusScheduleSpawner>();
-        }
-
-        if (busSpawner.aiBusPrefab == null)
-            busSpawner.aiBusPrefab = LoadFirstResourcePrefab(
-                "BussimAssets/bus-models/White Modern Coach Bus",
-                "BussimAssets/bus-models/Laksana",
-                "BussimAssets/bus-models/LUXURY BUS",
-                "BussimAssets/bus-models/Indonesian Bus AdiPutro JetBus");
-
-        if (busSpawner.routes == null || busSpawner.routes.Length == 0)
-        {
-            busSpawner.routes = new[]
-            {
-                new AIBusScheduleSpawner.ScheduledAIBusRoute
-                {
-                    routeName = "Ambient Service",
-                    graph = graph,
-                    useRandomGeneratedNodes = true,
-                    randomNodeCount = 10,
-                    headwayMinutes = 14f,
-                    maxConcurrentBuses = 2
-                }
-            };
-        }
-        else
-        {
-            for (int i = 0; i < busSpawner.routes.Length; i++)
-            {
-                if (busSpawner.routes[i] != null && busSpawner.routes[i].graph == null)
-                    busSpawner.routes[i].graph = graph;
-            }
-        }
+        var buses = FindAnyObjectByType<RouteBusService>();
+        if (buses == null)
+            buses = new GameObject("RouteBusService").AddComponent<RouteBusService>();
+        buses.roadGraph = graph;
     }
 
     void EnsureWeatherSystems()
@@ -965,7 +925,6 @@ public class SceneBootstrap : MonoBehaviour
         infill.maxBuildings = Mathf.Max(infill.maxBuildings, StreetscapePolicy.InfillBuildingBudget);
         infill.maxBuildingsPerFrame = Mathf.Max(infill.maxBuildingsPerFrame, 40);
         infill.rowsPerSide = Mathf.Max(infill.rowsPerSide, 7);
-        infill.maxImportedBuildings = Mathf.Max(infill.maxImportedBuildings, 240);
 
         var activeBuildingsRoot = GameObject.Find("OSM_Buildings");
         if (activeBuildingsRoot != null)
@@ -1030,121 +989,6 @@ public class SceneBootstrap : MonoBehaviour
         go.AddComponent<RuntimeOsmPoiVisualizer>();
     }
 
-    void ConfigureVehiclePoolPrefabs(VehiclePool pool)
-    {
-        if (pool == null)
-            return;
-
-        if (pool.prefabs != null && pool.prefabs.Length > 0)
-            return;
-
-        var entries = new List<VehiclePool.VehiclePrefabEntry>();
-        int importedModels = AddCatalogTraffic(entries);
-        AddVehiclePrefab(entries, AIVehicleController.VehicleType.Car, 0.16f, "BussimAssets/aitraffic/Van");
-        AddVehiclePrefab(entries, AIVehicleController.VehicleType.Car, 0.12f, "BussimAssets/aitraffic/uploads_files_1862674_Beetle+-+FBX");
-        AddVehiclePrefab(entries, AIVehicleController.VehicleType.Car, 0.12f, "BussimAssets/aitraffic/uploads_files_5836120_Fortuner");
-        AddVehiclePrefab(entries, AIVehicleController.VehicleType.Car, 0.12f, "BussimAssets/aitraffic/uploads_files_5844339_Palisade2024");
-        AddVehiclePrefab(entries, AIVehicleController.VehicleType.Truck, 0.08f, "BussimAssets/aitraffic/uploads_files_5533688_pickup+test2");
-        AddVehiclePrefab(entries, AIVehicleController.VehicleType.Truck, 0.08f, "BussimAssets/aitraffic/uploads_files_4076767_SCANIA");
-        AddVehiclePrefab(entries, AIVehicleController.VehicleType.Motorcycle, 0.07f, "BussimAssets/aitraffic/uploads_files_901612_bike");
-        AddVehiclePrefab(entries, AIVehicleController.VehicleType.Emergency, 0.05f, "BussimAssets/aitraffic/uploads_files_4560086_FireEngine");
-        AddVehiclePrefab(entries, AIVehicleController.VehicleType.Emergency, 0.05f, "BussimAssets/aitraffic/uploads_files_6375847_ambulance");
-        AddVehiclePrefab(entries, AIVehicleController.VehicleType.Bus, 0.15f, "BussimAssets/bus-models/White Modern Coach Bus");
-
-        if (entries.Count == 0)
-        {
-            // Optional traffic packs should improve variety, not be a requirement
-            // for a populated city. Nothing under Assets/_Game/Resources/BussimAssets/aitraffic
-            // is a loadable prefab (the packs ship as .zip files), and no traffic
-            // catalog was built, so these local low-poly variants are what traffic
-            // runs on: several shapes and colours beat one repeated box.
-            entries.Add(FallbackTrafficEntry(AIVehicleController.VehicleType.Car, 1.0f, FallbackVehicleKind.Sedan));
-            entries.Add(FallbackTrafficEntry(AIVehicleController.VehicleType.Car, 0.8f, FallbackVehicleKind.Hatchback));
-            entries.Add(FallbackTrafficEntry(AIVehicleController.VehicleType.Car, 0.6f, FallbackVehicleKind.Van));
-            entries.Add(FallbackTrafficEntry(AIVehicleController.VehicleType.Truck, 0.4f, FallbackVehicleKind.Pickup));
-            Debug.Log("SceneBootstrap: No imported traffic catalog. Run Tools > RealBus > Setup > Build Traffic Models to use the downloaded vehicle FBXs; using 4 built-in low-poly variants for now.");
-        }
-
-        pool.prefabs = entries.ToArray();
-        // The downloaded FBX models (Stylized Vehicles + Van) are cheap geometry that
-        // drives on the correct side of the road via CityManager.activeCountry.DrivesOnLeft.
-        // A larger pool at higher density fractions is what puts them visibly on the streets.
-        // The pool is created once and reused; the density envelope below is what
-        // decides how many of those bodies are actually on the road. Both numbers
-        // live in TrafficPerformancePolicy so the scene bootstrap, the pool and
-        // the ambient-bus spawner cannot drift apart.
-        pool.poolSizePerScene = Mathf.Max(pool.poolSizePerScene, TrafficPerformancePolicy.PoolSize(importedModels > 0));
-        // Let the daily volume drive the count in both cases. Forcing a fixed
-        // number for the fallback catalog made every hour identical and was one
-        // reason the city looked like it had almost no traffic outside a rush hour.
-        pool.minActiveVehicles = TrafficPerformancePolicy.MinActiveVehicles(importedModels > 0);
-        pool.minActiveFraction = TrafficPerformancePolicy.MinActiveFraction;
-        pool.maxActiveFraction = TrafficPerformancePolicy.MaxActiveFraction;
-        pool.debugForceActiveCount = 0;
-        pool.logSpawnEvents = false;
-    }
-
-    /// <summary>
-    /// Applies the density envelope even when the scene already had a prefab
-    /// list. The old early return meant a serialized pool kept its flat legacy
-    /// fractions and the daily curve never changed the visible count.
-    /// </summary>
-    void ConfigureVehiclePoolDensity(VehiclePool pool)
-    {
-        if (pool == null)
-            return;
-        bool largePool = pool.poolSizePerScene >= TrafficPerformancePolicy.ImportedPoolSize;
-        pool.minActiveVehicles = TrafficPerformancePolicy.MinActiveVehicles(largePool);
-        pool.minActiveFraction = TrafficPerformancePolicy.MinActiveFraction;
-        pool.maxActiveFraction = TrafficPerformancePolicy.MaxActiveFraction;
-        // Forcing a fixed count bypasses the daily profile entirely.
-        pool.debugForceActiveCount = 0;
-    }
-
-    /// <summary>
-    /// The downloaded vehicle models, as normalised by the traffic importer. They
-    /// are the point of the download: without a built catalog the pool can only
-    /// spawn procedural boxes, because the packs ship as .zip files rather than as
-    /// prefabs. Weights come from the catalog, where denser models ask for less.
-    /// </summary>
-    int AddCatalogTraffic(List<VehiclePool.VehiclePrefabEntry> entries)
-    {
-        var catalog = Resources.Load<TrafficCatalog>("TrafficCatalog");
-        if (catalog == null || catalog.UsableCount == 0)
-            return 0;
-
-        var names = new List<string>();
-        foreach (var entry in catalog.entries)
-        {
-            if (entry == null || entry.prefab == null)
-                continue;
-            entries.Add(new VehiclePool.VehiclePrefabEntry
-            {
-                type = entry.vehicleType,
-                prefab = entry.prefab,
-                weight = Mathf.Clamp(entry.weight > 0f ? entry.weight : 0.2f, 0.02f, 1f)
-            });
-            names.Add($"{entry.displayName} ({entry.vehicleType}, {entry.triangles} tris)");
-        }
-
-        Debug.Log($"SceneBootstrap: Traffic catalog supplies {names.Count} imported models: {string.Join(", ", names)}.");
-        return names.Count;
-    }
-
-    void AddVehiclePrefab(List<VehiclePool.VehiclePrefabEntry> entries, AIVehicleController.VehicleType type, float weight, string resourcePath)
-    {
-        var prefab = LoadFirstResourcePrefab(resourcePath);
-        if (prefab == null)
-            return;
-
-        entries.Add(new VehiclePool.VehiclePrefabEntry
-        {
-            type = type,
-            prefab = prefab,
-            weight = weight
-        });
-    }
-
     GameObject LoadFirstResourcePrefab(params string[] resourcePaths)
     {
         if (resourcePaths == null)
@@ -1161,95 +1005,6 @@ public class SceneBootstrap : MonoBehaviour
         }
 
         return null;
-    }
-
-    enum FallbackVehicleKind
-    {
-        Sedan,
-        Hatchback,
-        Van,
-        Pickup
-    }
-
-    VehiclePool.VehiclePrefabEntry FallbackTrafficEntry(AIVehicleController.VehicleType type, float weight, FallbackVehicleKind kind)
-        => new VehiclePool.VehiclePrefabEntry { type = type, prefab = CreateFallbackTrafficVehicle(kind), weight = weight };
-
-    GameObject CreateFallbackTrafficVehicle(FallbackVehicleKind kind = FallbackVehicleKind.Sedan)
-    {
-        var root = new GameObject($"Runtime Traffic {kind} (Fallback)");
-        root.hideFlags = HideFlags.DontSave;
-
-        // Body, cabin, paint and wheel size per kind, so vehicles are tellable
-        // apart at a glance even though they are all primitives.
-        Vector3 bodySize, bodyOffset, cabinSize, cabinOffset, wheelOffset;
-        Color paint;
-        float wheelRadius;
-
-        switch (kind)
-        {
-            case FallbackVehicleKind.Hatchback:
-                bodySize = new Vector3(1.75f, .8f, 3.6f); bodyOffset = new Vector3(0f, .6f, 0f);
-                cabinSize = new Vector3(1.5f, .62f, 1.9f); cabinOffset = new Vector3(0f, 1.25f, -.35f);
-                wheelOffset = new Vector3(1f, .35f, 1.15f); wheelRadius = .46f;
-                paint = new Color(.62f, .2f, .2f);
-                break;
-            case FallbackVehicleKind.Van:
-                bodySize = new Vector3(2f, 1.5f, 4.8f); bodyOffset = new Vector3(0f, .95f, 0f);
-                cabinSize = new Vector3(1.85f, .5f, 1.4f); cabinOffset = new Vector3(0f, 1.85f, 1.35f);
-                wheelOffset = new Vector3(1.05f, .4f, 1.6f); wheelRadius = .52f;
-                paint = new Color(.85f, .85f, .86f);
-                break;
-            case FallbackVehicleKind.Pickup:
-                bodySize = new Vector3(1.9f, .7f, 4.6f); bodyOffset = new Vector3(0f, .58f, 0f);
-                cabinSize = new Vector3(1.7f, .7f, 1.6f); cabinOffset = new Vector3(0f, 1.15f, .5f);
-                wheelOffset = new Vector3(1.05f, .38f, 1.5f); wheelRadius = .5f;
-                paint = new Color(.16f, .4f, .3f);
-                break;
-            default:
-                bodySize = new Vector3(1.8f, .75f, 4.2f); bodyOffset = new Vector3(0f, .55f, 0f);
-                cabinSize = new Vector3(1.55f, .55f, 2.15f); cabinOffset = new Vector3(0f, 1.15f, -.25f);
-                wheelOffset = new Vector3(1f, .35f, 1.35f); wheelRadius = .48f;
-                paint = new Color(.12f, .35f, .68f);
-                break;
-        }
-
-        var body = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        body.name = "Body";
-        body.transform.SetParent(root.transform, false);
-        body.transform.localPosition = bodyOffset;
-        body.transform.localScale = bodySize;
-        body.GetComponent<Renderer>().sharedMaterial = CreateFallbackTrafficMaterial("TrafficBody", paint);
-
-        var cabin = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        cabin.name = "Cabin";
-        cabin.transform.SetParent(root.transform, false);
-        cabin.transform.localPosition = cabinOffset;
-        cabin.transform.localScale = cabinSize;
-        var cabinCollider = cabin.GetComponent<Collider>();
-        if (cabinCollider != null) Destroy(cabinCollider);
-        cabin.GetComponent<Renderer>().sharedMaterial = CreateFallbackTrafficMaterial("TrafficGlass", new Color(.06f, .12f, .18f));
-
-        for (int side = -1; side <= 1; side += 2)
-        for (int axle = -1; axle <= 1; axle += 2)
-        {
-            var wheel = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            wheel.name = "Wheel";
-            wheel.transform.SetParent(root.transform, false);
-            wheel.transform.localPosition = new Vector3(side * wheelOffset.x, wheelOffset.y, axle * wheelOffset.z);
-            wheel.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-            wheel.transform.localScale = Vector3.one * wheelRadius;
-            var wheelCollider = wheel.GetComponent<Collider>();
-            if (wheelCollider != null) Destroy(wheelCollider);
-            wheel.GetComponent<Renderer>().sharedMaterial = CreateFallbackTrafficMaterial("TrafficTyre", new Color(.035f, .035f, .04f));
-        }
-
-        root.SetActive(false);
-        return root;
-    }
-
-    Material CreateFallbackTrafficMaterial(string name, Color color)
-    {
-        return new Material(BuiltInShaders.Lit) { name = name + " (Runtime)", color = color };
     }
 
     /// <summary>
@@ -1386,14 +1141,15 @@ public class SceneBootstrap : MonoBehaviour
                 Debug.LogWarning("SceneBootstrap: No city junction accepted a traffic signal; check the road graph nodes.");
         }
 
-        var vehiclePool = FindAnyObjectByType<VehiclePool>();
-        if (vehiclePool != null)
+        var traffic = FindAnyObjectByType<TrafficManager>();
+        if (traffic != null)
         {
-            vehiclePool.roadGraph = usableGraph;
-            vehiclePool.allowAutoResolveRoadGraph = usableGraph != null;
+            traffic.roadGraph = usableGraph;
             if (usableGraph == null)
-                Debug.LogWarning("SceneBootstrap: VehiclePool AIRoadGraph is misaligned with the active city. Traffic graph usage disabled for this direct-play run.");
+                Debug.LogWarning("SceneBootstrap: The traffic AIRoadGraph is misaligned with the active city. Traffic graph usage disabled for this direct-play run.");
         }
+        var routeBuses = FindAnyObjectByType<RouteBusService>();
+        if (routeBuses != null) routeBuses.roadGraph = usableGraph;
 
         var pedestrianSpawner = FindAnyObjectByType<PedestrianSpawner>();
         if (pedestrianSpawner != null)

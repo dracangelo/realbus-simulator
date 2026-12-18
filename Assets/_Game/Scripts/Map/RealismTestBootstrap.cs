@@ -12,13 +12,11 @@ public class RealismTestBootstrap : MonoBehaviour
     MaintenanceSystem maintenance;
     WeatherSystem weather;
     TimeOfDaySystem clock;
-    VehiclePool traffic;
-    TrafficStressTest benchmark;
+    TrafficManager traffic;
     ParticleSystem rainParticles;
     Transform wiper;
     Material trafficMaterial;
     readonly List<GameObject> templates = new List<GameObject>();
-    AudioClip siren;
     bool ready, showCabin = true;
     string status = "Preparing Phase 5 realism...";
 
@@ -29,7 +27,7 @@ public class RealismTestBootstrap : MonoBehaviour
         while (gameplay != null && !gameplay.IsReady) yield return null;
         if (gameplay == null) yield break;
         bus = gameplay.map.Bus;
-        if (bus.GetComponent<TrafficParticipant>() == null) bus.gameObject.AddComponent<TrafficParticipant>();
+        if (bus.GetComponent<RoadUser>() == null) bus.gameObject.AddComponent<RoadUser>();
         maintenance = bus.gameObject.AddComponent<MaintenanceSystem>();
         passengers = PassengerManager.Instance;
         passengers.useAdvancedPassengerSimulation = true;
@@ -66,8 +64,6 @@ public class RealismTestBootstrap : MonoBehaviour
             {
                 // Docking references need an Update after countdown departure.
                 yield return null; passengers.RequestDoors();
-                yield return new WaitForSeconds(1f);
-                benchmark.Begin();
             }
         }
     }
@@ -119,58 +115,42 @@ public class RealismTestBootstrap : MonoBehaviour
     void BuildTraffic(AIRoadGraph graph)
     {
         trafficMaterial = new Material(BuiltInShaders.Lit); trafficMaterial.color = new Color(0.8f, 0.35f, 0.1f);
-        var car = VehicleTemplate("Car", new Vector3(1.8f, 1.4f, 4.2f));
-        var truck = VehicleTemplate("Truck", new Vector3(2.2f, 2.3f, 7f));
-        var motorcycle = VehicleTemplate("Motorcycle", new Vector3(0.6f, 1.2f, 2f));
-        var ambulance = VehicleTemplate("Ambulance", new Vector3(2f, 2f, 5f));
-        var emergency = ambulance.AddComponent<AmbulanceBehaviour>();
-        emergency.emergencyLights = new[] { Lamp("Emergency beacon", ambulance.transform, new Vector3(0f, 2.3f, 0f), LightType.Point) };
-        emergency.emergencyLights[0].color = Color.blue; emergency.emergencyLights[0].range = 8f;
-        emergency.sirenSource = ambulance.AddComponent<AudioSource>(); emergency.sirenSource.loop = true; emergency.sirenSource.spatialBlend = 1f; emergency.sirenSource.maxDistance = 100f;
-        var samples = new float[22050];
-        for (int i = 0; i < samples.Length; i++) samples[i] = Mathf.Sin(2f * Mathf.PI * (i < 11025 ? 660f : 880f) * i / 22050f) * 0.12f;
-        siren = AudioClip.Create("Training siren", samples.Length, 1, 22050, false); siren.SetData(samples, 0); emergency.sirenSource.clip = siren;
-        traffic = new GameObject("Traffic pool 50").AddComponent<VehiclePool>(); traffic.roadGraph = graph;
-        traffic.maxFullAiVehicles = 18; traffic.logSpawnEvents = traffic.logBusDistance = false;
-        traffic.minActiveFraction = 0.4f; traffic.maxActiveFraction = 1f;
-        traffic.prefabs = new[] { Entry(car, AIVehicleController.VehicleType.Car, 0.55f), Entry(truck, AIVehicleController.VehicleType.Truck, 0.2f), Entry(motorcycle, AIVehicleController.VehicleType.Motorcycle, 0.2f), Entry(ambulance, AIVehicleController.VehicleType.Emergency, 0.05f) };
-        var buses = new GameObject("Scheduled AI bus").AddComponent<AIBusScheduleSpawner>();
-        buses.aiBusPrefab = VehicleTemplate("Scheduled bus", new Vector3(2.55f, 2.5f, 10f));
-        var route = MissionManager.Instance.currentRoute;
-        var sequence = new int[route.pathPoints.Length];
-        for (int i = 0; i < sequence.Length; i++) sequence[i] = graph.GetNearestNodeIndex(route.pathPoints[i]);
-        buses.routes = new[] { new AIBusScheduleSpawner.ScheduledAIBusRoute { graph = graph, nodeSequence = sequence, headwayMinutes = 5f, maxConcurrentBuses = 1 } };
-        benchmark = gameObject.AddComponent<TrafficStressTest>(); benchmark.autoStart = false; benchmark.vehiclePool = traffic;
+        var go = new GameObject("Traffic");
+        go.SetActive(false);
+        traffic = go.AddComponent<TrafficManager>();
+        traffic.roadGraph = graph;
+        traffic.quietVehicles = 30; traffic.peakVehicles = 50; traffic.poolSize = 56;
+        traffic.models = new List<TrafficManager.Model>
+        {
+            Entry(VehicleTemplate("Car", new Vector3(1.8f, 1.4f, 4.2f)), VehicleClass.Car, 0.6f),
+            Entry(VehicleTemplate("Truck", new Vector3(2.2f, 2.3f, 7f)), VehicleClass.Truck, 0.2f),
+            Entry(VehicleTemplate("Motorcycle", new Vector3(0.6f, 1.2f, 2f)), VehicleClass.Motorcycle, 0.2f),
+        };
+        go.SetActive(true);
+        var buses = new GameObject("Route buses").AddComponent<RouteBusService>();
+        buses.roadGraph = graph;
+        buses.busCount = 1;
     }
 
     GameObject VehicleTemplate(string label, Vector3 size)
     {
         var root = new GameObject(label + " template"); root.SetActive(false); root.transform.SetParent(transform, false);
         var body = GameObject.CreatePrimitive(PrimitiveType.Cube); body.transform.SetParent(root.transform, false); body.transform.localPosition = Vector3.up * (size.y * 0.5f); body.transform.localScale = size;
+        Destroy(body.GetComponent<Collider>());
         body.GetComponent<Renderer>().sharedMaterial = trafficMaterial;
-        var rb = root.AddComponent<Rigidbody>(); rb.mass = 1500f; rb.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
-        root.AddComponent<AIVehicleController>().vehicleLength = size.z; root.AddComponent<SplineVehicle>().enabled = false;
-        root.AddComponent<TrafficParticipant>().length = size.z;
-        var detailed = new List<Renderer> { body.GetComponent<Renderer>() };
         for (int i = 0; i < 4; i++)
         {
             var wheel = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             Destroy(wheel.GetComponent<Collider>()); wheel.transform.SetParent(root.transform, false);
             wheel.transform.localPosition = new Vector3((i % 2 == 0 ? -1f : 1f) * size.x * 0.5f, 0.45f, (i < 2 ? 1f : -1f) * size.z * 0.3f);
             wheel.transform.localRotation = Quaternion.Euler(0f, 0f, 90f); wheel.transform.localScale = new Vector3(0.8f, 0.12f, 0.8f);
-            wheel.GetComponent<Renderer>().sharedMaterial = trafficMaterial; detailed.Add(wheel.GetComponent<Renderer>());
+            wheel.GetComponent<Renderer>().sharedMaterial = trafficMaterial;
         }
-        var reduced = GameObject.CreatePrimitive(PrimitiveType.Cube); Destroy(reduced.GetComponent<Collider>());
-        reduced.transform.SetParent(root.transform, false); reduced.transform.localPosition = body.transform.localPosition; reduced.transform.localScale = size;
-        reduced.GetComponent<Renderer>().sharedMaterial = trafficMaterial;
-        var billboard = GameObject.CreatePrimitive(PrimitiveType.Quad); Destroy(billboard.GetComponent<Collider>());
-        billboard.transform.SetParent(root.transform, false); billboard.transform.localPosition = body.transform.localPosition; billboard.transform.localScale = new Vector3(size.z, size.y, 1f);
-        billboard.GetComponent<Renderer>().sharedMaterial = trafficMaterial;
-        var lod = root.AddComponent<VehicleDistanceLod>(); lod.detailed = detailed.ToArray(); lod.reduced = new[] { reduced.GetComponent<Renderer>() }; lod.billboard = new[] { billboard.GetComponent<Renderer>() };
-        lod.reduced[0].enabled = lod.billboard[0].enabled = false;
         templates.Add(root); return root;
     }
-    VehiclePool.VehiclePrefabEntry Entry(GameObject prefab, AIVehicleController.VehicleType type, float weight) => new VehiclePool.VehiclePrefabEntry { prefab = prefab, type = type, weight = weight };
+
+    static TrafficManager.Model Entry(GameObject prefab, VehicleClass type, float weight)
+        => new TrafficManager.Model { name = prefab.name, prefab = prefab, type = type, weight = weight };
 
     void BuildCrossing()
     {
@@ -194,8 +174,7 @@ public class RealismTestBootstrap : MonoBehaviour
     {
         GUI.Box(new Rect(680, 410, 550, 235), status);
         if (!ready) return;
-        traffic.GetTierCounts(out int full, out int spline, out int dormant, out _);
-        GUI.Label(new Rect(695, 438, 520, 25), $"AI {full} physics / {spline} lightweight / {dormant} dormant | {weather.CurrentCompositeWeatherLabel}");
+        GUI.Label(new Rect(695, 438, 520, 25), $"Traffic {traffic.ActiveCount} ({traffic.PhysicalCount} physical) | {weather.CurrentCompositeWeatherLabel}");
         GUI.Label(new Rect(695, 462, 520, 25), $"Passengers {passengers.currentPassengers}/80 | Satisfaction {passengers.averageSatisfaction:P0} | Brake {maintenance.BrakeConditionPercent:F0}%");
         GUI.Label(new Rect(695, 486, 520, 25), $"Tyres {maintenance.GetAxleConditionPercent(0):F0}/{maintenance.GetAxleConditionPercent(1):F0}/{maintenance.GetAxleConditionPercent(2):F0}% | Engine {maintenance.EngineHours:F2}h");
         WeatherState[] states = { WeatherState.Clear, WeatherState.PartlyCloudy, WeatherState.Windy, WeatherState.Overcast, WeatherState.LightRain, WeatherState.HeavyRain, WeatherState.Fog };
@@ -206,13 +185,11 @@ public class RealismTestBootstrap : MonoBehaviour
             if (ScheduleManager.Instance != null) ScheduleManager.Instance.currentTimeMinutes = clock.currentTimeMinutes;
         }
         if (GUI.Button(new Rect(825, 550, 120, 28), "Cabin view")) { showCabin = !showCabin; if (bus.modelRoot != null) bus.modelRoot.GetComponent<Renderer>().enabled = !showCabin; }
-        if (GUI.Button(new Rect(955, 550, 120, 28), "Benchmark")) benchmark.Begin();
-        GUI.Label(new Rect(695, 588, 520, 45), benchmark.Running ? "Benchmark running: remain on the road; CSV records actual active tiers." : benchmark.LastReportPath ?? "Weather transitions take 45–90 seconds. Start the mission in the Phase 4 panel.");
+        GUI.Label(new Rect(695, 588, 520, 45), "Weather transitions take 45–90 seconds. Start the mission in the Phase 4 panel.");
     }
     void OnDestroy()
     {
         if (rainParticles != null) Destroy(rainParticles.GetComponent<ParticleSystemRenderer>().sharedMaterial);
         if (trafficMaterial != null) Destroy(trafficMaterial);
-        if (siren != null) Destroy(siren);
     }
 }

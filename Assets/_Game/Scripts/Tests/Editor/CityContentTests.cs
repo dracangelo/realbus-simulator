@@ -9,35 +9,35 @@ using UnityEngine;
 /// </summary>
 public class CityContentTests
 {
-    [TestCase("Sedan1", AIVehicleController.VehicleType.Car)]
-    [TestCase("Car2", AIVehicleController.VehicleType.Car)]
-    [TestCase("SportCar2", AIVehicleController.VehicleType.Car)]
-    [TestCase("Jeep2", AIVehicleController.VehicleType.Car)]
-    [TestCase("MicroBus4", AIVehicleController.VehicleType.Bus)]
-    [TestCase("Van", AIVehicleController.VehicleType.Truck)]
-    [TestCase("toyota hilux 002", AIVehicleController.VehicleType.Car)]
-    [TestCase("jeep grand cherokee 001", AIVehicleController.VehicleType.Car)]
-    [TestCase("Land rover defender 001", AIVehicleController.VehicleType.Car)]
-    [TestCase("Lamborghini+Revuelto", AIVehicleController.VehicleType.Car)]
-    [TestCase("bugatti", AIVehicleController.VehicleType.Car)]
-    [TestCase("Nissan_GTR_nismo_2022", AIVehicleController.VehicleType.Car)]
-    [TestCase("dodge_HP", AIVehicleController.VehicleType.Car)]
-    [TestCase("uploads_files_5533688_pickup test2", AIVehicleController.VehicleType.Truck)]
-    [TestCase("Matatu 14", AIVehicleController.VehicleType.Bus)]
-    [TestCase("uploads_files_4560086_FireEngine", AIVehicleController.VehicleType.Emergency)]
-    [TestCase("uploads_files_6375847_ambulance", AIVehicleController.VehicleType.Emergency)]
-    [TestCase("uploads_files_901612_bike", AIVehicleController.VehicleType.Motorcycle)]
-    [TestCase("", AIVehicleController.VehicleType.Car)]
-    public void TrafficModels_NamesClassifyIntoTheRightTrafficType(string name, AIVehicleController.VehicleType expected)
+    [TestCase("Sedan1", VehicleClass.Car)]
+    [TestCase("Car2", VehicleClass.Car)]
+    [TestCase("SportCar2", VehicleClass.Car)]
+    [TestCase("Jeep2", VehicleClass.Car)]
+    [TestCase("MicroBus4", VehicleClass.Bus)]
+    [TestCase("Van", VehicleClass.Truck)]
+    [TestCase("toyota hilux 002", VehicleClass.Car)]
+    [TestCase("jeep grand cherokee 001", VehicleClass.Car)]
+    [TestCase("Land rover defender 001", VehicleClass.Car)]
+    [TestCase("Lamborghini+Revuelto", VehicleClass.Car)]
+    [TestCase("bugatti", VehicleClass.Car)]
+    [TestCase("Nissan_GTR_nismo_2022", VehicleClass.Car)]
+    [TestCase("dodge_HP", VehicleClass.Car)]
+    [TestCase("uploads_files_5533688_pickup test2", VehicleClass.Truck)]
+    [TestCase("Matatu 14", VehicleClass.Bus)]
+    [TestCase("uploads_files_4560086_FireEngine", VehicleClass.Emergency)]
+    [TestCase("uploads_files_6375847_ambulance", VehicleClass.Emergency)]
+    [TestCase("uploads_files_901612_bike", VehicleClass.Motorcycle)]
+    [TestCase("", VehicleClass.Car)]
+    public void TrafficModels_NamesClassifyIntoTheRightTrafficType(string name, VehicleClass expected)
         => Assert.That(TrafficModelRules.ClassifyModel(name), Is.EqualTo(expected));
 
     // The car downloads under 'unity models/cars': three drive, two are display pieces.
-    [TestCase("Suv_4x4", true, AIVehicleController.VehicleType.Car)]
-    [TestCase("Nissan_350Z", true, AIVehicleController.VehicleType.Car)]
-    [TestCase("Range Rover Sports 2018 (.FBX)", true, AIVehicleController.VehicleType.Car)]
-    [TestCase("Volkswagen+Beetle+1963+Exploded", false, AIVehicleController.VehicleType.Car)]
-    [TestCase("CAR+RUSTED", false, AIVehicleController.VehicleType.Car)]
-    public void TrafficModels_CarDownloadsThatCannotDriveAreLeftOut(string name, bool drivable, AIVehicleController.VehicleType expected)
+    [TestCase("Suv_4x4", true, VehicleClass.Car)]
+    [TestCase("Nissan_350Z", true, VehicleClass.Car)]
+    [TestCase("Range Rover Sports 2018 (.FBX)", true, VehicleClass.Car)]
+    [TestCase("Volkswagen+Beetle+1963+Exploded", false, VehicleClass.Car)]
+    [TestCase("CAR+RUSTED", false, VehicleClass.Car)]
+    public void TrafficModels_CarDownloadsThatCannotDriveAreLeftOut(string name, bool drivable, VehicleClass expected)
     {
         Assert.That(TrafficModelRules.IsDrivableTrafficModel(name), Is.EqualTo(drivable),
             drivable ? "an intact car belongs in traffic" : "an exploded view or a wreck must not drive");
@@ -48,29 +48,29 @@ public class CityContentTests
     [Test]
     public void TrafficModels_EachClassHasAUsableRoadLength()
     {
-        foreach (AIVehicleController.VehicleType type in System.Enum.GetValues(typeof(AIVehicleController.VehicleType)))
+        foreach (VehicleClass type in System.Enum.GetValues(typeof(VehicleClass)))
         {
             float length = TrafficModelRules.TargetLengthMeters(type);
             Assert.That(length, Is.InRange(2f, 9f), $"{type} needs a believable length");
         }
 
-        Assert.That(TrafficModelRules.TargetLengthMeters(AIVehicleController.VehicleType.Motorcycle),
-            Is.LessThan(TrafficModelRules.TargetLengthMeters(AIVehicleController.VehicleType.Car)));
-        Assert.That(TrafficModelRules.TargetLengthMeters(AIVehicleController.VehicleType.Car),
-            Is.LessThan(TrafficModelRules.TargetLengthMeters(AIVehicleController.VehicleType.Bus)));
+        Assert.That(TrafficModelRules.TargetLengthMeters(VehicleClass.Motorcycle),
+            Is.LessThan(TrafficModelRules.TargetLengthMeters(VehicleClass.Car)));
+        Assert.That(TrafficModelRules.TargetLengthMeters(VehicleClass.Car),
+            Is.LessThan(TrafficModelRules.TargetLengthMeters(VehicleClass.Bus)));
     }
 
     [Test]
     public void TrafficModels_HeavyDownloadsLosePoolShareWithoutBeingExcluded()
     {
-        float light = TrafficModelRules.PoolWeight(AIVehicleController.VehicleType.Car, 3000);
-        float heavy = TrafficModelRules.PoolWeight(AIVehicleController.VehicleType.Car, 90000);
+        float light = TrafficModelRules.PoolWeight(VehicleClass.Car, 3000);
+        float heavy = TrafficModelRules.PoolWeight(VehicleClass.Car, 90000);
 
         Assert.That(light, Is.GreaterThan(heavy), "a dense model must not take the same share as a cheap one");
         Assert.That(heavy, Is.GreaterThan(0f), "a dense model still appears, just rarely");
-        Assert.That(TrafficModelRules.PoolWeight(AIVehicleController.VehicleType.Emergency, 3000),
+        Assert.That(TrafficModelRules.PoolWeight(VehicleClass.Emergency, 3000),
             Is.LessThan(light), "emergency vehicles stay rare whatever they cost");
-        Assert.That(TrafficModelRules.PoolWeight(AIVehicleController.VehicleType.Car, 0),
+        Assert.That(TrafficModelRules.PoolWeight(VehicleClass.Car, 0),
             Is.LessThanOrEqualTo(1f), "no weight may exceed the pool's range");
     }
 
@@ -181,8 +181,8 @@ public class CityContentTests
             {
                 catalog.entries = new[]
                 {
-                    new TrafficCatalog.Entry { displayName = "Sedan1", vehicleType = AIVehicleController.VehicleType.Car },
-                    new TrafficCatalog.Entry { displayName = "MicroBus4", vehicleType = AIVehicleController.VehicleType.Bus, prefab = empty },
+                    new TrafficCatalog.Entry { displayName = "Sedan1", vehicleType = VehicleClass.Car },
+                    new TrafficCatalog.Entry { displayName = "MicroBus4", vehicleType = VehicleClass.Bus, prefab = empty },
                     null
                 };
                 Assert.That(catalog.UsableCount, Is.EqualTo(1), "an entry without a prefab cannot be spawned");

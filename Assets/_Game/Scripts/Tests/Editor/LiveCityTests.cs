@@ -33,25 +33,6 @@ public class LiveCityTests
     }
 
     [Test]
-    public void ImportedBuildingFit_RespectsLotAndRowHeightBand()
-    {
-        var house = new Bounds(new Vector3(0, 10, 0), new Vector3(10, 20, 10));
-        Assert.That(ProceduralBuildingFill.TryFitImportedBuilding(house, 12f, 15f, 7f, out float houseScale), Is.True);
-        Assert.That(house.size.x * houseScale, Is.LessThanOrEqualTo(12.01f));
-        Assert.That(house.size.z * houseScale, Is.LessThanOrEqualTo(15.01f));
-        Assert.That(house.size.y * houseScale, Is.InRange(7f * .55f - .01f, 7f * 3.5f + .01f));
-
-        var tower = new Bounds(new Vector3(0, 50, 0), new Vector3(20, 100, 20));
-        Assert.That(ProceduralBuildingFill.TryFitImportedBuilding(tower, 12f, 15f, 7f, out _), Is.False,
-            "A hundred-metre tower must not be squeezed into a two-storey terrace.");
-        Assert.That(ProceduralBuildingFill.TryFitImportedBuilding(tower, 12f, 15f, 28f, out _), Is.True,
-            "The same tower belongs in a taller apartment or commercial row.");
-
-        var shed = new Bounds(new Vector3(0, 1, 0), new Vector3(10, 2, 10));
-        Assert.That(ProceduralBuildingFill.TryFitImportedBuilding(shed, 12f, 15f, 7f, out _), Is.False);
-    }
-
-    [Test]
     public void MappedFootprintFrame_UsesLongestEdgeAndMeasuresLot()
     {
         Vector3 center = new Vector3(5f, .2f, 7f);
@@ -73,20 +54,40 @@ public class LiveCityTests
         Assert.That(frameCenter.y, Is.EqualTo(center.y).Within(.01f));
     }
 
-    [Test]
-    public void MappedBuildingFit_RespectsFootprintAndMappedHeight()
+    static BuildingCatalog.Entry Model(string name, Vector3 size) => new BuildingCatalog.Entry
     {
-        var tower = new Bounds(new Vector3(0, 35, 0), new Vector3(20, 70, 20));
-        Assert.That(OSMBuildingMeshBuilder.TryFitMappedBuilding(tower, 20f, 20f, 40f, out float towerScale), Is.True);
-        Assert.That(tower.size.x * towerScale, Is.LessThanOrEqualTo(20.01f));
-        Assert.That(tower.size.z * towerScale, Is.LessThanOrEqualTo(20.01f));
-        Assert.That(OSMBuildingMeshBuilder.TryFitMappedBuilding(tower, 20f, 20f, 10f, out _), Is.False,
-            "A 70 m facade should not be placed on a 10 m mapped shop.");
+        prefab = new GameObject(name), sourceName = name, bounds = new Bounds(new Vector3(0f, size.y * .5f, 0f), size),
+    };
 
-        var low = new Bounds(new Vector3(0, 5, 0), new Vector3(10, 10, 10));
-        Assert.That(OSMBuildingMeshBuilder.TryFitMappedBuilding(low, 20f, 20f, 30f, out float lowScale), Is.True);
-        Assert.That(low.size.x * lowScale, Is.LessThanOrEqualTo(20.01f));
-        Assert.That(low.size.z * lowScale, Is.LessThanOrEqualTo(20.01f));
+    [Test]
+    public void EveryFootprintGetsTheClosestFittingModel()
+    {
+        var house = Model("house", new Vector3(10f, 8f, 9f));
+        var shop = Model("shop", new Vector3(16f, 12f, 14f));
+        var tower = Model("tower", new Vector3(22f, 70f, 22f));
+        var entries = new[] { house, shop, tower };
+        try
+        {
+            // A two-storey lot gets the house, a tall mapped building the tower.
+            var fits = ImportedBuildingFit.Rank(entries, 11f, 10f, 8f, 0u);
+            Assert.That(fits[0].index, Is.EqualTo(0), "the house fits a house-sized lot best");
+            fits = ImportedBuildingFit.Rank(entries, 24f, 22f, 65f, 1u);
+            Assert.That(fits[0].index, Is.EqualTo(2), "the tower fits a tall mapped building best");
+
+            // Proportions stay believable: uniform scale within 0.6-1.6, stretch at most 20%.
+            ImportedBuildingFit.Cost(house.bounds, 40f, 40f, 8f, out Vector3 big);
+            Assert.That(big.y, Is.LessThanOrEqualTo(house.bounds.size.y * ImportedBuildingFit.MaxScale * ImportedBuildingFit.MaxHeightStretch + .001f));
+            Assert.That(big.x / big.y, Is.LessThanOrEqualTo(ImportedBuildingFit.MaxStretch * ImportedBuildingFit.MaxHeightStretch + .001f),
+                "an oversized lot does not turn a house into a warehouse");
+
+            // Even an awkward footprint gets a model; only a garden-shed footprint is left empty.
+            Assert.That(ImportedBuildingFit.Rank(entries, 6f, 4f, 30f, 9u).Count, Is.EqualTo(3));
+            Assert.That(ImportedBuildingFit.Rank(entries, 3f, 3f, 3f, 9u), Is.Empty);
+        }
+        finally
+        {
+            foreach (var entry in entries) Object.DestroyImmediate(entry.prefab);
+        }
     }
 
     [Test]

@@ -326,19 +326,19 @@ public class TrafficLaneTests
         graph.drivesOnLeft = true;
 
         // Buses and trucks must stick to kerb lane (lane 2 in 3-lane two-way)
-        int busLane = TrafficLane.PickLaneForVehicle(graph, 0, 1, AIVehicleController.VehicleType.Bus, 1.0f);
-        int truckLane = TrafficLane.PickLaneForVehicle(graph, 0, 1, AIVehicleController.VehicleType.Truck, 1.0f);
+        int busLane = TrafficLane.PickLaneForVehicle(graph, 0, 1, VehicleClass.Bus, 1.0f);
+        int truckLane = TrafficLane.PickLaneForVehicle(graph, 0, 1, VehicleClass.Truck, 1.0f);
         Assert.That(busLane, Is.EqualTo(2));
         Assert.That(truckLane, Is.EqualTo(2));
 
         // Emergency vehicle and high-speed drivers prefer fastest lane (lane 0)
-        int emergLane = TrafficLane.PickLaneForVehicle(graph, 0, 1, AIVehicleController.VehicleType.Emergency, 1.0f);
-        int fastCarLane = TrafficLane.PickLaneForVehicle(graph, 0, 1, AIVehicleController.VehicleType.Car, 1.25f);
+        int emergLane = TrafficLane.PickLaneForVehicle(graph, 0, 1, VehicleClass.Emergency, 1.0f);
+        int fastCarLane = TrafficLane.PickLaneForVehicle(graph, 0, 1, VehicleClass.Car, 1.25f);
         Assert.That(emergLane, Is.EqualTo(0));
         Assert.That(fastCarLane, Is.EqualTo(0));
 
         // Normal/slow car stays kerbward
-        int slowCarLane = TrafficLane.PickLaneForVehicle(graph, 0, 1, AIVehicleController.VehicleType.Car, 0.88f);
+        int slowCarLane = TrafficLane.PickLaneForVehicle(graph, 0, 1, VehicleClass.Car, 0.88f);
         Assert.That(slowCarLane, Is.EqualTo(2));
     }
 
@@ -398,14 +398,6 @@ public class TrafficLaneTests
             "the straight exit is not a turn");
         Assert.That(graph.GetTurnAngle(0, 1, 99), Is.EqualTo(0f),
             "an unusable exit reports no turn instead of guessing");
-    }
-
-    [Test]
-    public void APassStartsOnlyWhenItCanFinishBeforeTheJunction()
-    {
-        Assert.That(AIVehicleController.ShouldStartOvertake(50f, 20f, 18f, 9f, true, 200f), Is.True);
-        Assert.That(AIVehicleController.ShouldStartOvertake(50f, 20f, 18f, 9f, true, 12f), Is.False,
-            "a lane change it cannot complete before the junction is not worth starting");
     }
 
     [Test]

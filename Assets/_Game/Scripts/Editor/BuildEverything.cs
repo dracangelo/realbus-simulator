@@ -35,6 +35,9 @@ public static class BuildEverything
     {
         // The new city/sign/light/road packs append their own catalog entries, so
         // they go before the generator that wires buses, stops and stations.
+        // Textures first, so every material and prefab built below binds maps that
+        // are already at their native resolution.
+        yield return new Step("Model textures at native resolution", ImportedTextureSharpener.Sharpen);
         yield return new Step("New model packs (signs, lights, roads, city props)", NewModelPackImporter.Build);
         yield return new Step("Buses, bus stops, fuel stations, roads and depots", () => ImportedModelWiringGenerator.GenerateAll(false));
         yield return new Step("Live city models (trees, plants, benches, billboards)", LiveCityModelImporter.Build);

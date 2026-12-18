@@ -759,9 +759,9 @@ public class LiveCityStreamer : MonoBehaviour
     }
 
     /// <summary>
-    /// Adds a LODGroup to the detailed imported props that do not ship one. Trees
-    /// and plants with artist LODs already have a group and are left untouched.
-    /// Pedestrians stay animated at street range and are not worth a box proxy.
+    /// Distance culling for detailed imported props that arrive without a LODGroup.
+    /// Props built by the importer carry baked LODs (the model simplified), and
+    /// trees and plants with artist LODs keep theirs. Pedestrians are left alone.
     /// </summary>
     void ApplySceneryLod(GameObject go, LiveCityCatalog.Entry entry)
     {

@@ -5,17 +5,11 @@ using UnityEditor;
 using UnityEngine;
 
 /// <summary>
-/// Imported model packs (FBX, PSD/JPG maps, downloaded asset bundles unpacked into
-/// Assets) arrive with their author's texture settings: mipmaps off, anisotropic
-/// filtering at 1 and point filtering. A wall or road seen at a grazing angle then
-/// shimmers as the camera moves, and a texture stretched over a large surface has no
-/// smaller mips to fall back to.
-///
-/// This pass only touches the two imported-model folders. It turns mipmaps on, adds
-/// anisotropic filtering, keeps the filter mode at least trilinear and leaves each
-/// texture's Max Size alone so memory use does not jump. The procedural asphalt,
-/// facade and roof materials do not use these files; they exist for the props and
-/// buses that come from model packs.
+/// Reimports every imported-model texture whose settings are not yet the native
+/// resolution ones <see cref="ImportedTextureResolution"/> applies on import (4096
+/// Max Size, high-quality compression on PC and Android, mipmaps, anisotropic
+/// trilinear filtering). Textures imported before that postprocessor existed keep
+/// their old settings until something reimports them; this does it in one pass.
 /// </summary>
 public static class ImportedTextureSharpener
 {
@@ -25,7 +19,7 @@ public static class ImportedTextureSharpener
         "Assets/_Game/Resources/BussimAssets",
     };
 
-    [MenuItem("Tools/RealBus/Setup/Sharpen Imported Textures")]
+    [MenuItem("Tools/RealBus/Setup/Import Model Textures At Native Resolution")]
     public static void Sharpen()
     {
         var paths = new List<string>();
@@ -36,7 +30,8 @@ public static class ImportedTextureSharpener
             {
                 string extension = Path.GetExtension(path).ToLowerInvariant();
                 if (extension == ".png" || extension == ".jpg" || extension == ".jpeg" ||
-                    extension == ".tga" || extension == ".psd" || extension == ".bmp")
+                    extension == ".tga" || extension == ".psd" || extension == ".bmp" ||
+                    extension == ".tif" || extension == ".tiff")
                     paths.Add(path.Replace('\\', '/'));
             }
         }
@@ -46,31 +41,15 @@ public static class ImportedTextureSharpener
         {
             for (int i = 0; i < paths.Count; i++)
             {
-                if (EditorUtility.DisplayCancelableProgressBar("RealBus", "Sharpening imported textures", i / (float)paths.Count))
+                if (EditorUtility.DisplayCancelableProgressBar("RealBus", "Importing textures at native resolution", i / (float)paths.Count))
                     break;
                 var importer = AssetImporter.GetAtPath(paths[i]) as TextureImporter;
                 if (importer == null) continue;
                 scanned++;
 
-                bool dirty = false;
-                // Sprites and UI atlases are sampled 1:1; mipmaps would soften them.
-                if (importer.textureType == TextureImporterType.Default && !importer.mipmapEnabled)
-                {
-                    importer.mipmapEnabled = true;
-                    dirty = true;
-                }
-                if (importer.anisoLevel < 4)
-                {
-                    importer.anisoLevel = 4;
-                    dirty = true;
-                }
-                if (importer.filterMode == FilterMode.Point)
-                {
-                    importer.filterMode = FilterMode.Trilinear;
-                    dirty = true;
-                }
-                if (!dirty) continue;
+                if (IsNative(importer)) continue;
 
+                ImportedTextureResolution.Apply(importer);
                 importer.SaveAndReimport();
                 changed++;
             }
@@ -80,7 +59,23 @@ public static class ImportedTextureSharpener
             EditorUtility.ClearProgressBar();
         }
         AssetDatabase.Refresh();
-        Debug.Log($"[ImportedTextures] Scanned {scanned} imported textures; sharpened {changed} (mipmaps, aniso 4, trilinear). Max Size was left untouched.");
+        Debug.Log($"[ImportedTextures] Scanned {scanned} imported textures; reimported {changed} at native resolution (up to {ImportedTextureResolution.MaxSize}).");
+    }
+
+    static bool IsNative(TextureImporter importer)
+    {
+        if (importer.maxTextureSize != ImportedTextureResolution.MaxSize ||
+            importer.textureCompression != TextureImporterCompression.CompressedHQ ||
+            importer.crunchedCompression)
+            return false;
+        foreach (string platform in new[] { "Standalone", "Android" })
+        {
+            var settings = importer.GetPlatformTextureSettings(platform);
+            if (!settings.overridden || settings.maxTextureSize != ImportedTextureResolution.MaxSize ||
+                settings.textureCompression != TextureImporterCompression.CompressedHQ)
+                return false;
+        }
+        return true;
     }
 }
 #endif

@@ -207,8 +207,8 @@ public class RuntimeGasStationSpawner : MonoBehaviour
                 station.transform.position += awayFromRoad * (required - roadDistance);
         }
 
-        // The station is a 130k-triangle hero prop. Put its full mesh in LOD0 and
-        // let the shared box proxies take over before the player reaches it.
+        // The station is a 130k-triangle hero prop. Its prefab carries baked LODs
+        // (the station simplified); an older prefab still gets distance culling.
         int triangles = TriangleCount(station);
         if (SceneryLodPolicy.NeedsLod(triangles, SceneryLodPolicy.BuildingLodTriangleThreshold))
         {

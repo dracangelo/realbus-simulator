@@ -1,6 +1,15 @@
 using UnityEngine;
 using UnityEngine.Rendering;
 
+/// <summary>What a vehicle's lamps show: brake lights, indicators and hazards.</summary>
+public interface ITrafficLampSource
+{
+    bool IsBraking { get; }
+    /// <summary>-1 indicating left, +1 right, 0 not indicating.</summary>
+    int TurnSignal { get; }
+    bool Hazards { get; }
+}
+
 /// <summary>Small emissive rear lamps make slowing and night traffic legible without adding realtime lights.</summary>
 [DisallowMultipleComponent]
 public class TrafficVehicleLamps : MonoBehaviour
@@ -13,8 +22,7 @@ public class TrafficVehicleLamps : MonoBehaviour
     static Material reflectionMaterial;
     static readonly Color ReflectionColor = new Color(1f, 0.07f, 0.035f);
 
-    AIVehicleController fullAi;
-    SplineVehicle spline;
+    ITrafficLampSource source;
     MeshRenderer lampRenderer;
     MaterialPropertyBlock propertyBlock;
     // Amber corner lenses, one renderer per side, switched on only for the lit
@@ -30,8 +38,7 @@ public class TrafficVehicleLamps : MonoBehaviour
 
     void Awake()
     {
-        fullAi = GetComponent<AIVehicleController>();
-        spline = GetComponent<SplineVehicle>();
+        source = GetComponent<ITrafficLampSource>();
     }
 
     /// <summary>Builds two rear lenses from the measured dimensions of the traffic model.</summary>
@@ -94,8 +101,9 @@ public class TrafficVehicleLamps : MonoBehaviour
     {
         if (lampRenderer == null) return;
 
-        bool braking = fullAi != null && fullAi.enabled ? fullAi.IsBraking
-            : spline != null && spline.enabled && spline.IsBraking;
+        if (source == null) source = GetComponent<ITrafficLampSource>();
+        bool active = source is Behaviour behaviour ? behaviour != null && behaviour.enabled : source != null;
+        bool braking = active && source.IsBraking;
         float night = TimeOfDaySystem.Instance != null
             ? TimeOfDaySystem.Instance.ArtificialLightFactor : 0f;
         SetBrightness(Mathf.Max(Mathf.Clamp01(night) * 0.12f, braking ? 1f : 0f));
@@ -104,8 +112,7 @@ public class TrafficVehicleLamps : MonoBehaviour
         if (leftIndicator == null) return;
         int signal = 0;
         bool hazards = false;
-        if (fullAi != null && fullAi.enabled) { signal = fullAi.TurnSignal; hazards = fullAi.Hazards; }
-        else if (spline != null && spline.enabled) signal = spline.TurnSignal;
+        if (active) { signal = source.TurnSignal; hazards = source.Hazards; }
         var (left, right) = IndicatorLamps(signal, hazards,
             (signal != 0 || hazards) && LightSystem.BlinkPhase(Time.time + blinkOffset));
         if (leftIndicator.enabled != left) leftIndicator.enabled = left;

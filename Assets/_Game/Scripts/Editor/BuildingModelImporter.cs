@@ -29,7 +29,6 @@ public static class BuildingModelImporter
 
     // The source packs contain 4K bakes. 2K keeps the facades crisp at the
     // distance the player sees them while keeping the streaming budget sane.
-    const int MaxTextureSize = 2048;
     // One hero building can afford to be dense; skyscraper-02, the city-scene
     // dumps and the 1M-triangle high-rise are deliberately outside this band.
     const int MaxTriangles = 500000;
@@ -96,6 +95,16 @@ public static class BuildingModelImporter
 
                 Bounds bounds = BoundsOf(renderers);
                 int triangles = TrianglesOf(root);
+                // Packs exported in centimetres or inches arrive 100x or 40x too big
+                // (or a 1:100 maquette too small). Bring them to metres rather than
+                // dropping a usable building over its export units.
+                float unit = UnitScale(bounds.size);
+                if (unit != 1f)
+                {
+                    visual.transform.localScale *= unit;
+                    bounds = BoundsOf(renderers);
+                    Debug.Log($"[Buildings] '{sourceName}' rescaled x{unit} to metres ({bounds.size.x:F1}x{bounds.size.y:F1}x{bounds.size.z:F1} m).");
+                }
                 if (!IsPlausibleBuilding(bounds, triangles, path)) continue;
 
                 var materialNames = new List<string>();
@@ -192,6 +201,7 @@ public static class BuildingModelImporter
                 collider.isTrigger = false;
 
                 string prefabPath = $"{Output}/{fileStem}.prefab";
+                ImportedLodBaker.BakeForPrefab(root, prefabPath, ImportedLodBaker.Kind.Building);
                 var prefab = PrefabUtility.SaveAsPrefabAsset(root, prefabPath);
                 if (prefab == null) continue;
                 usedPrefabs.Add(prefabPath);
@@ -274,6 +284,17 @@ public static class BuildingModelImporter
         foreach (var component in visual.GetComponentsInChildren<Light>(true)) Object.DestroyImmediate(component);
         foreach (var component in visual.GetComponentsInChildren<Animator>(true)) Object.DestroyImmediate(component);
         foreach (var component in visual.GetComponentsInChildren<Animation>(true)) Object.DestroyImmediate(component);
+    }
+
+    /// <summary>The export-unit correction that makes a model building-sized, or 1 when it already is.</summary>
+    public static float UnitScale(Vector3 size)
+    {
+        if (Fits(size)) return 1f;
+        foreach (float factor in new[] { .01f, .0254f, .1f, 100f, 10f })
+            if (Fits(size * factor)) return factor;
+        return 1f;
+
+        bool Fits(Vector3 s) => s.y >= 5f && s.y <= 260f && Mathf.Min(s.x, s.z) >= 3f && Mathf.Max(s.x, s.z) <= 130f;
     }
 
     static bool IsPlausibleBuilding(Bounds bounds, int triangles, string path)
@@ -366,7 +387,7 @@ public static class BuildingModelImporter
             var type = normal ? TextureImporterType.NormalMap : TextureImporterType.Default;
             if (importer.textureType != type) { importer.textureType = type; changed = true; }
             if (importer.sRGBTexture != sRgb) { importer.sRGBTexture = sRgb; changed = true; }
-            if (importer.maxTextureSize != MaxTextureSize) { importer.maxTextureSize = MaxTextureSize; changed = true; }
+            if (importer.maxTextureSize != ImportedTextureResolution.MaxSize) { importer.maxTextureSize = ImportedTextureResolution.MaxSize; changed = true; }
             if (!importer.mipmapEnabled) { importer.mipmapEnabled = true; changed = true; }
             if (importer.textureCompression != TextureImporterCompression.CompressedHQ)
             {

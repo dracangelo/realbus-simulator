@@ -153,7 +153,7 @@ public class AIRoadGraphGenerator : EditorWindow
         EditorUtility.DisplayDialog(
             "AIRoadGraph Generated",
             $"Created {nodes.Length} nodes on '{root.name}'.\n" +
-            $"Next step: assign this AIRoadGraph to VehiclePool and validate a few nodes/intersections.",
+            $"Next step: assign this AIRoadGraph to TrafficManager and validate a few nodes/intersections.",
             "OK");
     }
 

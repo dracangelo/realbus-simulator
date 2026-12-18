@@ -139,12 +139,12 @@ public class RainSurfaceEffects : MonoBehaviour
 
     void EmitTrafficWater(Vector3 eye, RoadConditions.RoadWeather road, float dt, float quality)
     {
-        var traffic = TrafficParticipant.Active;
+        var traffic = RoadUser.Active;
         float rangeSq = sprayRange * sprayRange;
         bool puddles = road.standingWater > 0.001f;
         for (int i = 0; i < traffic.Count; i++)
         {
-            TrafficParticipant vehicle = traffic[i];
+            RoadUser vehicle = traffic[i];
             // The player's bus throws its own spray (VehiclePolishEffects) and its
             // puddle splashes come from its real wheels below.
             if (vehicle == null || vehicle.IsPlayerVehicle) continue;

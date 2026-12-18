@@ -2,7 +2,11 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
-/// <summary>Fictional roadside infill; kept separate from real map footprints.</summary>
+/// <summary>
+/// Fictional roadside infill where the map has no footprints, kept separate from
+/// the real ones. Every lot is an imported building model (the closest fit, see
+/// <see cref="ImportedBuildingFit"/>); a lot no model fits stays empty.
+/// </summary>
 public class ProceduralBuildingFill : MonoBehaviour
 {
     public float loadRadius = StreetscapePolicy.InfillLoadRadius;
@@ -103,14 +107,6 @@ public class ProceduralBuildingFill : MonoBehaviour
     [Tooltip("Clearance kept around a mapped OSM footprint, so infill does not cut into real buildings.")]
     public float mappedClearance = 6f;
 
-    [Header("Imported building models")]
-    [Tooltip("Chance of trying an imported model first for an infill slot. A failed fit or exhausted budget falls back to a generated building.")]
-    [Range(0f, 1f)] public float importedBuildingChance = 1f;
-    [Tooltip("Most downloaded building instances allowed at once. Zero keeps the city generated-only.")]
-    [Min(0)] public int maxImportedBuildings = 240;
-    [Tooltip("Approximate triangle budget for downloaded buildings at once. Keeps hero models from becoming the whole city.")]
-    [Min(0)] public int importedTriangleBudget = 5000000;
-
     struct Segment { public Vector3 a, b; public float width, verge; public long id; public bool fill; }
     readonly Dictionary<Vector2Int, List<Segment>> roads = new Dictionary<Vector2Int, List<Segment>>();
     readonly Dictionary<Vector2Int, List<GameObject>> cells = new Dictionary<Vector2Int, List<GameObject>>();
@@ -155,7 +151,9 @@ public class ProceduralBuildingFill : MonoBehaviour
         IndexRoads(OSMLoader.Instance.osmData);
         importedCatalog = Resources.Load<BuildingCatalog>("BuildingCatalog");
         if (importedCatalog != null && importedCatalog.entries != null && importedCatalog.entries.Length > 0)
-            Debug.Log($"[Infill] {importedCatalog.entries.Length} imported building models available; up to {maxImportedBuildings} at a time.");
+            Debug.Log($"[Infill] {importedCatalog.entries.Length} imported building models available.");
+        else
+            Debug.LogError("[Infill] No imported building catalog, so the infill lots stay empty. Run Tools > RealBus > Build Everything.");
         while (enabled && builder != null && builder.enableProceduralFill)
         {
             var bus = MissionManager.Instance != null ? MissionManager.Instance.busController : FindAnyObjectByType<BusController>();
@@ -281,16 +279,11 @@ public class ProceduralBuildingFill : MonoBehaviour
                                 if (blockEnded) break;
                                 continue;
                             }
-                            var footprint = new List<Vector3> { center - direction * width * .5f - right * depth * .5f,
-                                center + direction * width * .5f - right * depth * .5f, center + direction * width * .5f + right * depth * .5f,
-                                center - direction * width * .5f + right * depth * .5f };
                             var kind = InfillKind(hash);
                             float height = InfillHeight(hash, kind);
-                            GameObject instance = null;
-                            if (ShouldTryImported(hash))
-                                instance = TryCreateImportedBuilding(center, right, side, width, depth, height, hash);
-                            if (instance == null)
-                                instance = builder.CreateSyntheticBuilding(footprint, height, -(long)hash - 1, kind);
+                            GameObject instance = HasCatalog
+                                ? TryCreateImportedBuilding(center, right, side, width, depth, height, hash)
+                                : null;
                             if (instance != null)
                             {
                                 created.Add(instance);
@@ -414,68 +407,34 @@ public class ProceduralBuildingFill : MonoBehaviour
         if (builder != null) builder.ReleaseSyntheticBuilding(building); else DestroySafe(building);
     }
 
-    bool ShouldTryImported(uint hash)
-    {
-        if (importedCatalog == null || importedCatalog.entries == null || importedCatalog.entries.Length == 0) return false;
-        if (importedBuildingChance <= 0f || maxImportedBuildings <= 0 || importedTriangleBudget <= 0) return false;
-        if (importedCount >= maxImportedBuildings) return false;
-        uint roll = Mix(hash * 53u + 11u) % 1000u;
-        return roll < (uint)Mathf.RoundToInt(Mathf.Clamp01(importedBuildingChance) * 1000f);
-    }
+    bool HasCatalog => importedCatalog != null && importedCatalog.entries != null && importedCatalog.entries.Length > 0;
 
     GameObject TryCreateImportedBuilding(Vector3 center, Vector3 right, int side, float lotWidth, float lotDepth,
         float targetHeight, uint hash)
     {
         var entries = importedCatalog.entries;
-        int start = (int)(Mix(hash * 37u + 5u) % (uint)entries.Length);
-        for (int i = 0; i < entries.Length; i++)
+        var fits = ImportedBuildingFit.Rank(entries, lotWidth, lotDepth, targetHeight, Mix(hash * 37u + 5u));
+        for (int i = 0; i < fits.Count && i < 6; i++)
         {
-            var entry = entries[(start + i) % entries.Length];
-            if (entry == null || entry.prefab == null) continue;
-            int cost = Mathf.Max(0, entry.triangles);
-            if (importedTriangles + cost > importedTriangleBudget) continue;
-            if (!TryFitImportedBuilding(entry.bounds, lotWidth, lotDepth, targetHeight, out float scale)) continue;
-
-            // Keep the frontage on the same line as the generated row. A model
-            // shallower than the lot moves toward the road, so its facade lands
-            // on the lot's front edge instead of sitting in the front garden.
-            float modelDepth = entry.bounds.size.z * scale;
+            var entry = entries[fits[i].index];
+            Vector3 scale = fits[i].scale;
+            // Keep the frontage on the same line as the row. A model shallower than
+            // the lot moves toward the road, so its facade lands on the lot's front
+            // edge instead of sitting in the front garden.
+            float modelDepth = entry.bounds.size.z * scale.z;
             Vector3 placedCenter = center - right * side * ((lotDepth - modelDepth) * .5f);
             Quaternion rotation = Quaternion.LookRotation(-right * side, Vector3.up);
             var instance = builder.CreateImportedBuilding(entry, placedCenter, rotation, scale, -(long)hash - 1000000);
             if (instance == null) continue;
 
             if (importedCount == 0)
-                Debug.Log($"[Infill] First imported building '{entry.sourceName}' at {placedCenter} scale {scale:F2}.");
-            importedCosts[instance] = cost;
+                Debug.Log($"[Infill] First imported building '{entry.sourceName}' at {placedCenter} scale {scale.x:F2}/{scale.y:F2}/{scale.z:F2}.");
+            importedCosts[instance] = Mathf.Max(0, entry.triangles);
             importedCount++;
-            importedTriangles += cost;
+            importedTriangles += Mathf.Max(0, entry.triangles);
             return instance;
         }
         return null;
-    }
-
-    /// <summary>
-    /// Fits a model into a generated lot without changing its proportions. Width
-    /// and depth are the hard limits; height must stay within a plausible band for
-    /// the row, which keeps a 100 m tower out of a two-storey terrace while still
-    /// allowing one in an apartment or commercial block.
-    /// </summary>
-    public static bool TryFitImportedBuilding(Bounds bounds, float lotWidth, float lotDepth, float targetHeight, out float scale)
-    {
-        scale = 0f;
-        Vector3 size = bounds.size;
-        if (size.x <= .01f || size.y <= .01f || size.z <= .01f) return false;
-        if (lotWidth <= .01f || lotDepth <= .01f) return false;
-
-        scale = Mathf.Min(lotWidth / size.x, lotDepth / size.z);
-        if (scale < .02f || float.IsNaN(scale) || float.IsInfinity(scale)) return false;
-
-        float target = Mathf.Max(1f, targetHeight);
-        float height = size.y * scale;
-        float minimum = Mathf.Max(4f, target * .55f);
-        float maximum = Mathf.Max(minimum, target * 3.5f);
-        return height >= minimum && height <= maximum;
     }
 
     static Vector2Int SpacingCell(Vector3 p) => new Vector2Int(Mathf.FloorToInt(p.x / SpacingCellSize), Mathf.FloorToInt(p.z / SpacingCellSize));
